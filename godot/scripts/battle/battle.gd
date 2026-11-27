@@ -3468,15 +3468,20 @@ func _enemy_turn(u: BattleUnit) -> void:
 					return
 				rule = null
 			0x1f4:
+				# 0x401f31: r = rand(100); 第 k 项区间 [lo, hi] 闭区间, lo = 前 k 项和, hi = 前 k+1 项和 (第 0 项是 [0, w0]),
+				# 按顺序取第一个命中的 (边界值归前一项)。都不中时原版读到表尾之外 (不定), 这里不跳
 				var r := randi() % 100
+				var lo := 0
+				var hi := int(a[0]) if a.size() else 0
 				for k in a.size():
-					r -= int(a[k])
-					if r < 0:
+					if r >= lo and r <= hi:
 						pc = at.get(int(tg[k]), pc)
 						break
+					lo += int(a[k])
+					hi += int(a[k + 1]) if k + 1 < a.size() else 0
 			0x1f5:
 				cand = _ai_candidates(u, side, rule) if rule != null else [u]
-				if cand.size() and randi() % 100 < int(a[0]):
+				if cand.size() and randi() % 100 <= int(a[0]):   # 0x401eb4: r ≤ p 跳 (ja 不跳)
 					pc = at.get(int(tg[0]), pc)
 				rule = null
 			0x1f6:
@@ -3507,7 +3512,9 @@ func _enemy_turn(u: BattleUnit) -> void:
 					pc = at.get(int(tg[0]), pc)
 			0x000a, 0x0032:
 				pc = at.get(int(tg[randi() % tg.size()] if op == 0x32 else tg[0]), pc)
-			0x0066, 0xffff:
+			0x0066:
+				pass   # 0x401e29: 报错后继续执行下一条 (0x4023aa → 0x401b9f), 不结束
+			0xffff:
 				break
 	# 走到结尾还没选出行动: 普攻随机目标
 	var ps := alive(true)
