@@ -427,7 +427,7 @@ const VERSION := "0.1.33"
 
 ## 发行版本机提取 (方案 A): 程序旁边 extractor/czt_extract(.exe) (tools/extractor.py 打包), 第一次启动时从正版目录提取 (title.gd 引导)
 ## 提取规则版本, 和 tools/extractor.py 的 VERSION 一起改: 不同时 (更新过提取工具) 要重新提取
-const EXTRACT_VERSION := 1
+const EXTRACT_VERSION := 2   # 2: 模型去重修复, 提取程序只重做模型相关步骤 (tools/extractor.py PARTIAL)
 
 
 ## 提取程序路径; 没有 (开发机、素材包版) 返回 ""。调试: --extractor=路径
