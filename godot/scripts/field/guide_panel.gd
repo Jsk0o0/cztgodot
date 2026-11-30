@@ -265,11 +265,18 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif e is InputEventMouseButton and e.pressed:
 		var p := Game.ui_point(e.position)
+		var inside := Rect2(X0, Y0, W, H).has_point(p)
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_scroll_body(-120.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 120.0)
+			if not inside:
+				return   # 面板外滚轮 = 不拦截
+			# 滚轮按光标所在列分流: 左目录列翻目录, 其余翻正文
+			if p.x < X0 + TOC_W and p.y > Y0 + TOPBAR and p.y < Y0 + H - BOTBAR:
+				_scroll_toc(1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
+			else:
+				_scroll_body(-120.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 120.0)
 			get_viewport().set_input_as_handled()
 			return
-		if not Rect2(X0, Y0, W, H).has_point(p):
+		if not inside:
 			return   # 面板外: 当没按 (背景不吃点击, 防误关)
 		if Rect2(X0 + W - 34, Y0 + 6, 28, 28).has_point(p):   # 右上角 ×
 			close()
@@ -328,6 +335,12 @@ func _set_mode(auto: bool) -> void:
 		var at := _seg_index(_marked)
 		if at >= 0:
 			_goto(at)
+	_c.queue_redraw()
+
+
+## 目录滚轮滚动 (每次一行)
+func _scroll_toc(d: int) -> void:
+	_top = clampi(_top + d, 0, maxi(_segs.size() - _toc_rows(), 0))
 	_c.queue_redraw()
 
 
@@ -405,7 +418,8 @@ func _draw_body(ci: Control) -> void:
 		Vector2(bx, vy), 15, TITLE_COL if tag == "" else MARK_COL)
 	var top_y := vy + 20.0
 	var bot_y := Y0 + H - BOTBAR - 4.0
-	# 可见项才画 (项都带绝对 y, 滚动 = 整体偏移); 每项内逐行截断, 不允许溢进底栏
+	# 可见项才画 (项都带绝对 y, 滚动 = 整体偏移); 逐行/逐图手动裁剪:
+	# 半截项不越出正文视口 —— 上行不压标题栏, 下行不溢底栏 (图片按源区裁剪)
 	for it in _items:
 		var y0 := top_y + float(it.y) - _scroll
 		if y0 + float(it.get("lh", _line_h)) < top_y:
@@ -415,52 +429,69 @@ func _draw_body(ci: Control) -> void:
 		match str(it.k):
 			"h":
 				var yy := y0
-				ci.draw_rect(Rect2(bx, y0 - 10, W - TOC_W - 2 * PAD, 1), HRULE)
+				if yy >= top_y - 12.0:
+					ci.draw_rect(Rect2(bx, maxf(y0, top_y) - 10, W - TOC_W - 2 * PAD, 1), HRULE)
 				for ln in it.lines:
 					if yy > bot_y:
 						break
-					_text(Game.font_title, ln, Vector2(bx, yy), H_SIZE, TITLE_COL)
+					if yy > top_y + 6.0:
+						_text(Game.font_title, ln, Vector2(bx, yy), H_SIZE, TITLE_COL)
 					yy += float(it.lh)
 			"p":
 				var yy := y0
 				for ln in it.lines:
 					if yy > bot_y:
 						break
-					ci.draw_string(Game.font_body, Vector2(bx, yy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
+					if yy > top_y + 6.0:
+						ci.draw_string(Game.font_body, Vector2(bx, yy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
 					yy += float(it.lh)
 			"li":
 				var yy := y0
-				if yy <= bot_y:
+				if yy <= bot_y and yy > top_y + 6.0:
 					_text(Game.font_body, "·", Vector2(bx + 4, yy), BODY_SIZE, FRAME)
 				for ln in it.lines:
 					if yy > bot_y:
 						break
-					ci.draw_string(Game.font_body, Vector2(bx + LI_IND, yy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
+					if yy > top_y + 6.0:
+						ci.draw_string(Game.font_body, Vector2(bx + LI_IND, yy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
 					yy += float(it.lh)
 			"cap":
 				var yy := y0
 				for ln in it.lines:
 					if yy > bot_y:
 						break
-					_text(Game.font_body, ln, Vector2(bx, yy), 13, DIM_COL)
+					if yy > top_y + 6.0:
+						_text(Game.font_body, ln, Vector2(bx, yy), 13, DIM_COL)
 					yy += float(it.lh)
 			"img":
 				var itex: ImageTexture = it.tex
-				var dw := Rect2(bx + (W - TOC_W - 2 * PAD - float(it.w)) / 2.0, y0, float(it.w), float(it.h))
-				ci.draw_texture_rect(itex, dw, false)
-				ci.draw_rect(dw, Color(FRAME, 0.7), false, 1.0)
+				var iw := float(it.w)
+				var ih := float(it.h)
+				var ix := bx + (W - TOC_W - 2 * PAD - iw) / 2.0
+				# 上下缘都按可见比例裁源区: 半截图只在正文视口内露出, 不压标题也不溢底栏
+				var vy0 := maxf(y0, top_y)
+				var vy1 := minf(y0 + ih, bot_y + 4.0)
+				var vis := vy1 - vy0
+				if vis > 1.0:
+					var tw := float(itex.get_width())
+					var th := float(itex.get_height())
+					ci.draw_texture_rect_region(itex,
+						Rect2(ix, vy0, iw, vis),
+						Rect2(0.0, (vy0 - y0) / ih * th, tw, vis / ih * th))
+					ci.draw_rect(Rect2(ix, vy0, iw, vis), Color(FRAME, 0.7), false, 1.0)
 			"tbl":
 				var yy := y0
 				var cw: float = it.cw
 				for ri in it.rows.size():
 					if yy > bot_y:
 						break
-					var r: Array = it.rows[ri]
-					if ri == 0:
-						ci.draw_rect(Rect2(bx, yy - 14, cw * r.size(), 1), HRULE)
-					for c in r.size():
-						_text(Game.font_body, _clip(str(r[c]), Game.font_body, BODY_SIZE, cw - 8),
-							Vector2(bx + c * cw + 4, yy), BODY_SIZE, TITLE_COL if ri == 0 else BODY_COL)
+					if yy > top_y + 6.0:
+						var r: Array = it.rows[ri]
+						if ri == 0:
+							ci.draw_rect(Rect2(bx, yy - 14, cw * r.size(), 1), HRULE)
+						for c in r.size():
+							_text(Game.font_body, _clip(str(r[c]), Game.font_body, BODY_SIZE, cw - 8),
+								Vector2(bx + c * cw + 4, yy), BODY_SIZE, TITLE_COL if ri == 0 else BODY_COL)
 					yy += float(it.lh)
 	var maxs := maxf(_total_h - _view_h(), 0.0)
 	if maxs > 0:   # 右侧滚动条
