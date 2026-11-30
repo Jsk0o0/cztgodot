@@ -22,7 +22,7 @@ extends Node
 ##                    = 复制原版那条 ObjDATA 记录 (battle.json objs: 分类 sub、图标、使用演出 atk_id、范围、可用场合…),
 ##                    只改上面这几个字段; fx1[0] 生命 / fx1[1] 体力 / fx2[0] 灵力 的恢复量编码同 Formula.amount
 ##                    (≤10000 定值, 10001–10099 百分比 (≥99 = 全满), >20000 上限倍数)。菜单 / 商店 / 地图使用 / 战斗都读这条记录
-##   tweaks.json      界面 / 操作微调 (T1, 原版没有的功能交给 mod 做; 没有 mod 写时一切照原版): 三节都可选, 不认识的键拒绝加载
+##   tweaks.json      界面 / 操作微调 (T1, 原版没有的功能交给 mod 做; 没有 mod 写时一切照原版): 各节都可选, 不认识的键拒绝加载
 ##     "field_menu":  {"keys": ["Escape", ...], "page": "status"}  大地图上这些键也打开主菜单 (原版只有 Enter / 点右上角卷轴),
 ##                    page = 打开后直接到哪页: status / item / equip / qishu / jiguan / tianshu / jizai / system
 ##                    (键名同 OS.find_keycode_from_string; 按着 Shift / Ctrl / Alt 时不算, 不占原版 Shift+Esc)
@@ -39,6 +39,11 @@ extends Node
 ##                              "stagger": 0.04, "bounce": 8, "tilt": 0, "splash_time": 0.2}}
 ##                    写了 kinds 就只换列出的类型, 没写 kinds 五种都换; 字体 / 图片 ≤ 8MB
 ##                    多个 mod 写了同一节: 后加载的整节生效 (记一条冲突)
+##     "guide":       {"keys": ["F9"], "file": "guide.json"}  大地图上一个键开合「攻略」面板 (原版没有; 键名同 find_keycode_from_string,
+##                    按着 Shift / Ctrl / Alt 时不算)。file 指向 mod 里的攻略数据:
+##                      {"title": 显示标题, "author": 作者 (可省), "segments": [{"id": "s1", "section": "章节名", "text": "正文"}]}
+##                    id 唯一 (非空字符串), section ≤ 40 字, text 非空, 段数 ≤ 500, 数据文件 ≤ 8MB; %N = 换行
+##                    面板记住上次标记的 id, 下次打开直接跳过去 (标记按攻略文件内容的哈希存设置, 换攻略不串位)
 ## 符号引用 (加载时换成实际编号, 原版的东西直接写数字):
 ##   "@npc:N"   → 角色号 0x9000 + 槽 × 256 + N   (N < 256)
 ##   "@event:N" → 事件号 1000000 + 槽' × 1000 + N
@@ -509,6 +514,8 @@ func _parse_tweaks(m: Dictionary, files: Dictionary) -> Variant:
 				r = _tweak_camera(m, v)
 			"damage_numbers":
 				r = _tweak_numbers(m, v, files)
+			"guide":
+				r = _tweak_guide(m, v, files)
 			_:
 				_reject(m, "tweaks.json 不认识的项 %s" % sec)
 				return null
@@ -545,6 +552,69 @@ func _tweak_menu(m: Dictionary, d: Dictionary) -> Variant:
 		_reject(m, "field_menu.page 只能是 %s" % ", ".join(MENU_PAGES))
 		return null
 	return {"keys": codes, "page": page}
+
+
+## tweaks.json guide: 大地图攻略面板. {"keys": [...], "file": "guide.json"} → {keys, title, author, segments, hash}
+## segments = [{id, section, text}] 已校验; hash = 攻略文件内容哈希 (面板标记按它存, 换攻略不串位)
+func _tweak_guide(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
+	if _tweak_bad(m, "guide", d, ["keys", "file"]):
+		return null
+	var codes: Array = []
+	var ks: Variant = d.get("keys", [])
+	if not ks is Array or ks.is_empty():
+		_reject(m, "guide.keys 要写成至少一个键名")
+		return null
+	for k in ks:
+		var c := OS.find_keycode_from_string(str(k))
+		if c == KEY_NONE:
+			_reject(m, "guide.keys 不认识的键名 %s" % str(k))
+			return null
+		codes.append(c)
+	var fp := str(d.get("file", ""))
+	if fp == "":
+		_reject(m, "guide 要写 file (攻略数据在 mod 里的路径)")
+		return null
+	var b: Variant = _asset(m, files, fp, "guide.file")
+	if b == null:
+		return null
+	var g: Variant = JSON.parse_string((b as PackedByteArray).get_string_from_utf8())
+	if not g is Dictionary:
+		_reject(m, "guide.file 不是 JSON 对象")
+		return null
+	var segs: Variant = (g as Dictionary).get("segments", [])
+	if not segs is Array or segs.is_empty():
+		_reject(m, "攻略数据要写 segments (非空列表)")
+		return null
+	if segs.size() > 500:
+		_reject(m, "攻略 segments 最多 500 段")
+		return null
+	var out_segs: Array = []
+	var ids := {}
+	for sgm in segs:
+		if not sgm is Dictionary:
+			_reject(m, "攻略 segment 要写成对象")
+			return null
+		var sid := str(sgm.get("id", ""))
+		var text := str(sgm.get("text", ""))
+		if sid == "" or ids.has(sid):
+			_reject(m, "攻略 segment 的 id 空或重复: %s" % sid)
+			return null
+		if text.strip_edges() == "":
+			_reject(m, "攻略 segment %s 的 text 是空的" % sid)
+			return null
+		ids[sid] = true
+		out_segs.append({"id": sid, "section": str(sgm.get("section", "")).left(120), "text": text})
+	return {"keys": codes, "title": str((g as Dictionary).get("title", "攻略")).left(60),
+		"author": str((g as Dictionary).get("author", "")).left(60), "segments": out_segs,
+		"hash": _sha16(b)}
+
+
+## 攻略文件内容 → 16 位十六进制哈希 (标记按它存设置; 同 Pod._sha256 的用法, 只取前 8 字节)
+static func _sha16(b: PackedByteArray) -> String:
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(b)
+	return hc.finish().slice(0, 8).hex_encode()
 
 
 func _tweak_camera(m: Dictionary, d: Dictionary) -> Variant:
@@ -699,6 +769,12 @@ func field_menu_page(e: InputEventKey) -> String:
 	if fm.is_empty() or e.shift_pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed or not e.keycode in fm.keys:
 		return ""
 	return fm.page
+
+
+## 大地图: 这个键是不是 mod 加的「开合攻略面板」键 (规则同 field_menu); 是 → true
+func guide_key(e: InputEventKey) -> bool:
+	var g: Dictionary = tweaks.get("guide", {})
+	return not g.is_empty() and not (e.shift_pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed) and e.keycode in g.keys
 
 
 func _reject(m: Dictionary, msg: String) -> void:

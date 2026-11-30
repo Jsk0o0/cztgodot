@@ -246,6 +246,8 @@ func _ready() -> void:
 					mm._open_page({"item": 0, "equip": 1, "qishu": 2, "jiguan": 3, "tianshu": 4, "jizai": 5, "system": 6}.get(pg, 0))
 					if pg == "equip" and _args().has("--menu-choose"):
 						mm._key_equip(KEY_ENTER))
+		elif a.begins_with("--guide="):   # 调试: 秒后打开攻略面板 (需启用带 guide 的 mod; 配 --shots= 截图)
+			get_tree().create_timer(float(a.substr(8))).timeout.connect(_open_guide)
 		elif a.begins_with("--press="):   # 调试: --press=键名:秒 (例 space:2) 模拟按键
 			var kp := a.substr(8).split(":")
 			get_tree().create_timer(float(kp[1])).timeout.connect(func():
@@ -2343,6 +2345,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			_open_menu_at(mp)
 			return
+		if Mods.guide_key(e) and not busy and player:   # 创意工坊 tweaks.json guide: mod 加的「开合攻略面板」键 (原版没有)
+			get_viewport().set_input_as_handled()
+			_open_guide()
+			return
 		if e.keycode in [Pad.Y, Pad.START] and not busy and player:
 			get_viewport().set_input_as_handled()
 			open_menu()
@@ -2740,6 +2746,21 @@ func _open_menu_at(page: String) -> void:
 	var mm := get_node_or_null("MainMenu")
 	if mm and MENU_PAGE_NO.has(page):
 		mm._open_page(MENU_PAGE_NO[page])
+
+
+## 创意工坊 tweaks.json guide: 打开攻略面板 (玩家停走同主菜单; 面板自己处理 Esc / 再按攻略键关闭)
+func _open_guide() -> void:
+	if has_node("GuidePanel") or Mods.tweaks.get("guide", {}).is_empty():
+		return
+	busy = true
+	if player:
+		player.path.clear()
+		player.play(IDLE_POSE)
+	var g := GuidePanel.new()
+	g.name = "GuidePanel"
+	add_child(g)
+	await g.closed
+	busy = false
 
 
 ## 创意工坊 tweaks.json camera: 滚轮调俯仰角 / 距离 (原版没有)。往上滚 = 俯仰角变小、拉近 (invert 反过来);

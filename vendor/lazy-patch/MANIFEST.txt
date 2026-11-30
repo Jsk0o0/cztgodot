@@ -16,3 +16,7 @@ menu_tianshu    vendor_gdc=  39542B  semantic_vs_release_pck=EQUIVALENT
 minimap         vendor_gdc=  15131B  semantic_vs_release_pck=EQUIVALENT
 battle          vendor_gdc= 133186B  semantic_vs_release_pck=EQUIVALENT
 battle_hud      vendor_gdc=  51692B  semantic_vs_release_pck=EQUIVALENT
+
+# 2026-11-30 增补: mod_manager / field 加入 tweaks guide 节 (攻略面板, 主树同步改动, patch 应用零冲突);
+# guide 相关行 vendor 与主树归一化 diff = 0; 其余作者差异行不变 (18/190 = 既有量);
+# 断言: 最终 pck 反编译行级 guide_key/_tweak_guide/_sha16/_open_guide/--guide 6/6 FOUND; 面板运行验证见 2026-11-30 日志
