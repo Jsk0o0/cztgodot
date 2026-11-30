@@ -24,3 +24,5 @@ battle_hud      vendor_gdc=  51692B  semantic_vs_release_pck=EQUIVALENT
 # 2026-11-30 二期: mod_manager 加 guide.json maps 校验 + guide_key 认 Pad.GUIDE 虚拟键, field 传 map_id (主树同步改动, patch 应用零冲突);
 # guide/maps 相关行 vendor 与主树归一化 diff = 0 (18/190 = 既有作者量不变);
 # 断言: 最终 pck 反编译行级 guide_key/Pad.GUIDE/maps 校验/g.map_id 4/4 FOUND; 联动运行验证见 2026-11-30 日志
+
+# 2026-11-30 三期: mod_manager guide 解析升级 blocks 结构化排版 (p/li/h/img/tbl + 旧版 text 兼容, 图片 _asset 挂载), guide_panel 重写 (块渲染引擎/TOC截断/底栏不透明带/模式开关 自动联动|手动标记); vendor mod_manager patch 全命中, guide 相关归一化 diff=0; 断言 _guide_blocks 行级 FOUND

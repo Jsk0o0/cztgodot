@@ -41,10 +41,15 @@ extends Node
 ##                    多个 mod 写了同一节: 后加载的整节生效 (记一条冲突)
 ##     "guide":       {"keys": ["F9"], "file": "guide.json"}  大地图上一个键开合「攻略」面板 (原版没有; 键名同 find_keycode_from_string,
 ##                    按着 Shift / Ctrl / Alt 时不算)。file 指向 mod 里的攻略数据:
-##                      {"title": 显示标题, "author": 作者 (可省), "segments": [{"id": "s1", "section": "章节名", "text": "正文"}],
-##                       "maps": {"12201": "s1"}}   maps 可省: {地图ID: 段id}, 打开面板自动跳到当前地点那章 (没映射的地图回退到上次标记)
-##                    id 唯一 (非空字符串), section ≤ 40 字, text 非空, 段数 ≤ 500, 数据文件 ≤ 8MB; %N = 换行
-##                    面板记住上次标记的 id, 下次打开直接跳过去 (标记按攻略文件内容的哈希存设置, 换攻略不串位)
+##                      {"title": 显示标题, "author": 作者 (可省), "segments": [{"id": "s1", "section": "章节名", "blocks": [...]}],
+##                       "maps": {"12201": "s1"}}   maps 可省: {地图ID: 段id}, 打开面板自动跳到当前地点那章
+##                    blocks = 正文内容块 (严格排版), 每块一个数组:
+##                      ["p", 文本] 段落 · ["li", 文本] 列表项 (圆点缩进) · ["h", 文本] 小标题
+##                      ["img", mod内图片路径, 说明 (可省)] 插图 (≤8MB, 按正文宽缩放)
+##                      ["tbl", [[单元格…]行…]] 表格 (首行当表头)
+##                    旧版写法 "text" (纯文本, %N 换行) 仍可用, 加载时转成段落块
+##                    id 唯一, section ≤ 40 字, 段数 ≤ 500, 攻略数据 ≤ 8MB
+##                    面板可切「手动标记 / 自动联动」定位模式 (T / 手柄X): 手动 = 打开跳上次标记; 自动 = 打开跳当前地点章
 ## 符号引用 (加载时换成实际编号, 原版的东西直接写数字):
 ##   "@npc:N"   → 角色号 0x9000 + 槽 × 256 + N   (N < 256)
 ##   "@event:N" → 事件号 1000000 + 槽' × 1000 + N
@@ -598,15 +603,14 @@ func _tweak_guide(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
 			_reject(m, "攻略 segment 要写成对象")
 			return null
 		var sid := str(sgm.get("id", ""))
-		var text := str(sgm.get("text", ""))
 		if sid == "" or ids.has(sid):
 			_reject(m, "攻略 segment 的 id 空或重复: %s" % sid)
 			return null
-		if text.strip_edges() == "":
-			_reject(m, "攻略 segment %s 的 text 是空的" % sid)
-			return null
 		ids[sid] = true
-		out_segs.append({"id": sid, "section": str(sgm.get("section", "")).left(120), "text": text})
+		var blocks: Variant = _guide_blocks(m, files, fp.get_base_dir(), sgm)
+		if blocks == null:
+			return null
+		out_segs.append({"id": sid, "section": str(sgm.get("section", "")).left(120), "blocks": blocks})
 	# 可选 maps = {地图ID字符串: 段id}: 进面板自动定位到当前地点章节; 键必须数字、值必须是已有段
 	var out_maps := {}
 	var mpv: Variant = (g as Dictionary).get("maps", {})
@@ -622,6 +626,63 @@ func _tweak_guide(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
 	return {"keys": codes, "title": str((g as Dictionary).get("title", "攻略")).left(60),
 		"author": str((g as Dictionary).get("author", "")).left(60), "segments": out_segs,
 		"maps": out_maps, "hash": _sha16(b)}
+
+
+## 攻略一段的 blocks → 校验并挂图片字节; 出错 null (已 _reject). 旧版 "text" 纯文本 → 单个段落块
+## 块格式: ["p"|"li"|"h", 文本] / ["img", mod内路径, 说明?] / ["tbl", [[格…]行…]]
+func _guide_blocks(m: Dictionary, files: Dictionary, base: String, sgm: Dictionary) -> Variant:
+	var src: Variant = sgm.get("blocks", null)
+	if src == null:   # 旧版兼容: text 纯文本 (%N 换行) → 段落
+		var text := str(sgm.get("text", ""))
+		if text.strip_edges() == "":
+			_reject(m, "攻略 segment %s 既没有 blocks 也没有 text" % str(sgm.get("id", "")))
+			return null
+		var out: Array = []
+		for ln in text.split("%N"):
+			if str(ln).strip_edges() != "":
+				out.append(["p", str(ln)])
+		return out
+	if not src is Array or (src as Array).is_empty():
+		_reject(m, "攻略 segment %s 的 blocks 要写成非空列表" % str(sgm.get("id", "")))
+		return null
+	var out: Array = []
+	for blk in (src as Array):
+		if not blk is Array or (blk as Array).is_empty():
+			_reject(m, "攻略 block 要写成 [类型, …] 数组")
+			return null
+		var kind := str((blk as Array)[0])
+		match kind:
+			"p", "li", "h":
+				if (blk as Array).size() < 2 or str((blk as Array)[1]).strip_edges() == "":
+					_reject(m, "攻略 %s 块内容为空" % kind)
+					return null
+				out.append([kind, str((blk as Array)[1])])
+			"img":
+				var ip := str((blk as Array)[1]) if (blk as Array).size() > 1 else ""
+				var full := ip if base == "" else base.path_join(ip)
+				var b: Variant = _asset(m, files, full, "攻略图片 %s" % ip)
+				if b == null:
+					return null
+				var cap := str((blk as Array)[2]) if (blk as Array).size() > 2 else ""
+				out.append(["img", full, cap, b])
+			"tbl":
+				if (blk as Array).size() < 2 or not (blk as Array)[1] is Array:
+					_reject(m, "攻略 tbl 块要写成 [\"tbl\", [[格…]行…]]")
+					return null
+				var rows: Array = []
+				for r in (blk as Array)[1]:
+					if not r is Array:
+						_reject(m, "攻略 tbl 的每行要写成数组")
+						return null
+					rows.append(r)
+				if rows.is_empty():
+					_reject(m, "攻略 tbl 块没有行")
+					return null
+				out.append(["tbl", rows])
+			_:
+				_reject(m, "攻略 block 类型不认识: %s (可用 p / li / h / img / tbl)" % kind)
+				return null
+	return out
 
 
 ## 攻略文件内容 → 16 位十六进制哈希 (标记按它存设置; 同 Pod._sha256 的用法, 只取前 8 字节)

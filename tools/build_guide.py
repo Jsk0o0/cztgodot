@@ -1,13 +1,20 @@
 """把《苍之涛》全流程完美攻略.md 转成创意工坊 guide.json (g2-full-guide mod 用)。
 
-  .venv/Scripts/python.exe tools/build_guide.py "<攻略.md>" out/guide.json
+  .venv/Scripts/python.exe tools/build_guide.py "<攻略.md>" out/guide.json [作者]
 
-- 每个 `## N. 章名` 一节 → segment {id: sNNN, section, text}; 目录/前言照收 (前言 s000);
-- 正文清洗: 去图片/配图注/引用行/markdown 链接/加粗/列表符号, 表格转纯文本, 空行合并;
+- 每个 `## N. 章名` 一节 → segment {id: sNNN, section, blocks}; 目录跳过;
+- 严格保留 MD 结构 → 结构化 blocks (面板按类型渲染, 不再压成纯文本):
+    ["p", 文本]                  段落 (段内软换行合并)
+    ["li", 文本]                 列表项 (- 开头)
+    ["h", 文本]                  小标题 (章内没有, 留给以后)
+    ["img", 路径, alt, 配图注]    图片 (相对路径, 打包前必须拷进 mod 目录)
+    ["tbl", [[行], [行]…]]        表格 (第一行当表头)
+  清洗: 去链接/加粗/反引号语法; 跳 "> 引用" 与 "---"; *〔配图〕…注* 合并进上一张图。
 - maps = 地图 ID → 章 id 的联动表 (进面板自动定位): 城市/店铺/迷宫按首次主线出现章归属;
   四国大地图、驿站、天书世界全程复用, 不映射 (开了反而误导); 每项对照 extracted/game/maps.json 校验。
 """
 import json
+import os
 import re
 import sys
 
@@ -45,39 +52,96 @@ CHAPTER_MAPS = {
     # 13 天书世界(13013/13029), 驿站(120xx), 四国大地图(12001-4) 全程可用 → 不映射
 }
 
+IMG_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
 
-def clean_body(lines):
-    """markdown 行 → 纯文本行 (去图片/配图注/引用/语法; 表格转 'a | b' 文本)"""
-    out = []
-    for ln in lines:
-        s = ln.strip()
+
+def inline(s):
+    """去掉行内 markdown 语法, 保留文字"""
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)   # 链接 → 锚文本
+    s = s.replace("**", "").replace("`", "")          # 加粗 / 代码标记
+    return s.strip()
+
+
+def parse_body(lines):
+    """markdown 行 → 结构化 blocks (严格保留段落/列表/图片/表格)"""
+    blocks = []
+    para = []       # 当前段落缓冲 (软换行合并)
+
+    def flush():
+        if para:
+            t = ""
+            for ln in para:
+                # 西文词界续行补空格, 中日韩之间直接接
+                if t and re.search(r"[A-Za-z0-9]$", t) and re.match(r"[A-Za-z0-9(（]", ln):
+                    t += " "
+                t += ln
+            blocks.append(["p", t])
+            para.clear()
+
+    i = 0
+    n = len(lines)
+    while i < n:
+        s = lines[i].strip()
+        i += 1
         if not s:
+            flush()
             continue
-        if s.startswith("![") or s.startswith("*〔配图〕"):
+        if s in ("---", "***"):
+            flush()
             continue
         if s.startswith(">"):
+            continue                                   # 引用行 (只在文头) 不收
+        m = IMG_RE.match(s)
+        if m:
+            flush()
+            cap = ""
+            j = i                                       # 紧跟的 *〔配图〕注* 合并为本图说明 (可隔空行)
+            while j < n and not lines[j].strip():
+                j += 1
+            if j < n:
+                cm = re.match(r"^\*〔配图〕(.+?)\*$", lines[j].strip())
+                if cm:
+                    cap = cm.group(1).strip()
+                    i = j + 1
+            note = cap or m.group(1).strip()            # 说明: 配图注优先, 否则 alt
+            blocks.append(["img", m.group(2).strip(), note])
             continue
-        s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)          # 链接 → 锚文本
-        s = re.sub(r"\*\*|\*+", "", s)                          # 加粗/斜体标记
-        if s.startswith("|"):                                   # 表格行 → 纯文本
-            cells = [c.strip() for c in s.strip("|").split("|")]
-            if all(re.fullmatch(r":?-+:?", c) for c in cells if c):
-                continue                                        # 分隔行
-            s = "  ".join(c for c in cells if c)
+        if s.startswith("*〔配图〕"):                    # 没有图片孤立的配图注: 当说明文字
+            flush()
+            blocks.append(["p", "〔配图注〕" + re.sub(r"^\*?〔配图〕|\*?$", "", s)])
+            continue
+        if s.startswith("|"):
+            flush()
+            rows = []
+            while i - 1 < n and lines[i - 1].strip().startswith("|"):
+                cells = [inline(c.strip()) for c in lines[i - 1].strip().strip("|").split("|")]
+                if not all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+                    rows.append(cells)
+                i += 1
+            if rows:
+                blocks.append(["tbl", rows])
+            continue
         if s.startswith("- "):
-            s = s[2:]
-        if s.startswith("!["):
+            flush()
+            blocks.append(["li", inline(s[2:])])
             continue
-        out.append(s)
-    return "\n".join(out)
+        if re.match(r"^#+\s", s):                       # 章内子标题 (当前素材没有)
+            flush()
+            blocks.append(["h", inline(re.sub(r"^#+\s*", "", s))])
+            continue
+        para.append(inline(s))
+    flush()
+    return blocks
 
 
-def convert(md_path):
+def convert(md_path, author_override=None):
     text = open(md_path, encoding="utf-8").read()
     m = re.search(r"^# (.+)$", text, re.M)
     title = m.group(1).strip() if m else "攻略"
-    am = re.search(r"\*\*作者\*\*：(\S+)", text)
-    author = ("%s · 知乎" % am.group(1)) if am else ""
+    author = author_override
+    if not author:
+        am = re.search(r"\*\*作者\*\*：(\S+)", text)
+        author = ("%s · 知乎" % am.group(1)) if am else ""
 
     # 按 ## 切章 (跳过"## 目录")
     parts = re.split(r"(?m)^## ", text)
@@ -89,11 +153,11 @@ def convert(md_path):
             continue
         nm = re.match(r"(\d+)\.\s*(.*)", head)
         num = int(nm.group(1)) if nm else -1
-        section = ("%d. %s" % (num, nm.group(2))) if nm else head
-        body_txt = clean_body(body.splitlines())
-        if not body_txt:
+        section = ("%d. %s" % (num, nm.group(2).strip())) if nm else head
+        blocks = parse_body(body.splitlines())
+        if not blocks:
             continue
-        segs.append({"id": "s%03d" % num, "section": section[:60], "text": body_txt, "_num": num})
+        segs.append({"id": "s%03d" % num, "section": section[:60], "blocks": blocks, "_num": num})
 
     maps = {}
     valid = set(str(k) for k in json.load(open(MAPS_JSON, encoding="utf-8")))
@@ -114,13 +178,28 @@ def convert(md_path):
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        sys.exit("用法: build_guide.py <攻略.md> <输出guide.json>")
-    g = convert(sys.argv[1])
+        sys.exit("用法: build_guide.py <攻略.md> <输出guide.json> [作者]")
+    g = convert(sys.argv[1], sys.argv[3] if len(sys.argv) > 3 else None)
+    # 图片引用检查: 相对输出 guide.json 所在目录必须存在
+    out_dir = os.path.dirname(os.path.abspath(sys.argv[2]))
+    miss = []
+    n_img = 0
+    for s in g["segments"]:
+        for b in s["blocks"]:
+            if b[0] == "img":
+                n_img += 1
+                if not os.path.isfile(os.path.join(out_dir, b[1].replace("/", os.sep))):
+                    miss.append(b[1])
     with open(sys.argv[2], "w", encoding="utf-8") as f:
         json.dump(g, f, ensure_ascii=False)
-    n_img = 0
-    total = sum(len(s["text"]) for s in g["segments"])
-    print("OK %s: %d 段, 正文共 %d 字, maps %d 条 → %s"
-          % (g["title"], len(g["segments"]), total, len(g["maps"]), sys.argv[2]))
-    longest = max(g["segments"], key=lambda s: len(s["text"]))
-    print("最长段: %s (%d 字)" % (longest["section"], len(longest["text"])))
+    total = sum(len(b[1]) for s in g["segments"] for b in s["blocks"] if b[0] in ("p", "li", "h"))
+    kinds = {}
+    for s in g["segments"]:
+        for b in s["blocks"]:
+            kinds[b[0]] = kinds.get(b[0], 0) + 1
+    print("OK %s: %d 段, 正文 %d 字, blocks %s, maps %d 条 → %s"
+          % (g["title"], len(g["segments"]), total, kinds, len(g["maps"]), sys.argv[2]))
+    if miss:
+        print("!! 缺图 %d 张 (拷进 %s 再打包): %s" % (len(miss), out_dir, " ".join(sorted(set(miss))[:5])))
+    else:
+        print("图片引用 %d 张全部就位" % n_img)

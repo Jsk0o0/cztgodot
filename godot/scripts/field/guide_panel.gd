@@ -1,15 +1,17 @@
 class_name GuidePanel
 extends CanvasLayer
 ## 创意工坊 tweaks.json guide: 大地图攻略面板 (原版没有; 字段见 mod_manager.gd 头部 guide 节)
-## 布局 800×600: 左 200px 章节目录 (↑↓ 选 / 点击 / Enter 跳转), 右侧正文 (滚轮 / PgUp PgDn / 上下键滚动),
-##   Space 或点「标记」按钮给当前段打标; 标记按攻略文件哈希存设置 (Game settings, mods/guide_mark_<hash>),
-##   下次打开直接跳到标记段。guide.json 有 maps 联动表时, field 传 map_id → 打开直接定位当前地点章节 (顶栏提示)。
-## 手柄: Guide 键开合 (pad.gd → KEY_F20), 十字键换段, A(Space) 标记, B(Esc) 关闭, LB/RB(F14/F15) 翻页, Y(F13) 跳标记段。
-## Esc / 再按攻略键 / 点右上关闭。打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
+## 布局 800×600: 左 200px 章节目录 (↑↓ 选 / 点击, 超长截断), 右侧正文按结构化 blocks 排版:
+##   段落 p / 列表项 li (圆点缩进) / 小标题 h / 插图 img (按正文宽缩放 + 配图注) / 表格 tbl (首行表头)。
+## 定位模式 (底栏按钮 / T / 手柄X 切换, 按攻略哈希存设置):
+##   自动联动 = 打开跳当前地点章 (guide.json maps); 手动标记 = 「标记此处」可用 (Space / A), 打开跳上次标记。
+## 手柄: Guide 键开合 (pad.gd → KEY_F20), 十字键换段, A(Space) 标记, B(Esc) 关闭, LB/RB(F14/F15) 翻页,
+##   Y(F13) 跳标记段, X(F16) 切模式。Esc / 再按攻略键 / 点右上关闭。
+## 打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
 
 signal closed
 
-var map_id := 0           # field 在 add_child 前写入; guide.json maps 命中 → 打开直接定位该章
+var map_id := 0           # field 在 add_child 前写入; 自动联动模式按它定位当前地点章
 
 const X0 := 40.0          # 面板左上
 const Y0 := 30.0
@@ -18,9 +20,13 @@ const H := 540.0
 const TOC_W := 200.0      # 左目录宽
 const PAD := 14.0
 const TOPBAR := 56.0      # 标题栏高 (标题 + 作者 + 关闭)
+const BOTBAR := 44.0      # 底栏高 (按钮 + 帮助), 不透明覆盖正文溢出
 const LINE := 24.0        # 目录行高
+const LI_IND := 16.0      # 列表项缩进
 const BODY_SIZE := 16
+const H_SIZE := 18        # 小标题
 const TITLE_SIZE := 20
+const IMG_MAX_H := 320.0  # 插图最高 (超了缩小)
 const BG := Color(0.06, 0.05, 0.04, 0.94)
 const FRAME := Color(0.55, 0.45, 0.28)
 const TITLE_COL := Color(0.95, 0.87, 0.66)
@@ -28,16 +34,18 @@ const BODY_COL := Color(0.92, 0.9, 0.86)
 const DIM_COL := Color(0.6, 0.58, 0.54)
 const SEL_COL := Color(1, 1, 1, 0.14)
 const MARK_COL := Color(1, 0.75, 0.2)
+const HRULE := Color(0.55, 0.45, 0.28, 0.5)
 
 var _g: Dictionary = {}
 var _segs: Array = []
 var _cur := 0             # 当前段序号
 var _top := 0             # 目录滚动
 var _scroll := 0.0        # 正文滚动 (px)
-var _lines: PackedStringArray = PackedStringArray()
-var _line_h := LINE
-var _marked := ""         # 当前攻略的标记段 id (设置里读回)
-var _from_map := false    # 本次打开是地图联动定位的 (顶栏提示用)
+var _items: Array = []    # 当前段排版结果 [{k, y, ...}]
+var _total_h := 0.0       # 排版总高
+var _line_h := 22.0
+var _marked := ""         # 本攻略的标记段 id (设置里读回)
+var _auto := true         # true = 自动联动 (按当前地图定位); false = 手动标记
 var _c: Control           # 绘制宿主
 var _open := true
 
@@ -47,16 +55,13 @@ func _ready() -> void:
 	_g = Mods.tweaks.get("guide", {})
 	_segs = _g.get("segments", [])
 	_marked = str(Game.get_setting("mods", "guide_mark_%s" % str(_g.get("hash", "")), ""))
-	var at := _segs.find_custom(func(s): return s.id == _marked)
-	_cur = maxi(at, 0)
-	# 地图联动: guide.json maps 命中当前地图 → 直接定位该章 (优先于上次标记; 命中提示显示在顶栏)
-	var mp: Dictionary = _g.get("maps", {})
-	if map_id != 0 and mp.has(str(map_id)):
-		var mi := _segs.find_custom(func(s): return s.id == str(mp[str(map_id)]))
-		if mi >= 0:
-			_cur = mi
-			_from_map = true
-	_sync_marked_index()
+	var has_maps: bool = not _g.get("maps", {}).is_empty()
+	var saved := str(Game.get_setting("mods", "guide_mode_%s" % str(_g.get("hash", "")), ""))
+	_auto = saved == "auto" if saved in ["auto", "manual"] else has_maps
+	_cur = maxi(_seg_index(_marked), 0)
+	if _auto and _locate_map():
+		pass   # 打开直接落在当前地点章
+	_sync_toc()
 	_c = Control.new()
 	_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_c.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -73,37 +78,154 @@ func close() -> void:
 	queue_free()
 
 
-## 打开 / 标记变化后: 目录滚动到当前段可见
-func _sync_marked_index() -> void:
-	_rewrap()
+func _seg_index(id: String) -> int:
+	return _segs.find_custom(func(s): return s.id == id)
+
+
+## 自动联动: 当前地图在 maps 表里 → 跳到对应章; 命中返回 true
+func _locate_map() -> bool:
+	var mp: Dictionary = _g.get("maps", {})
+	if map_id == 0 or not mp.has(str(map_id)):
+		return false
+	var mi := _seg_index(str(mp[str(map_id)]))
+	if mi < 0:
+		return false
+	_cur = mi
+	_sync_toc()
+	return true
+
+
+func _sync_toc() -> void:
+	_relayout()
 	_top = clampi(_cur - 6, 0, maxi(_segs.size() - _toc_rows(), 0))
+
+
+func _map_seg_id() -> String:
+	return str(_g.get("maps", {}).get(str(map_id), ""))
 
 
 func _toc_rows() -> int:
 	return int((H - TOPBAR - 34 - 56) / LINE)
 
 
-# ---------------- 正文换行 (按字体实测宽, 支持 %N) ----------------
+# ---------------- 正文排版 (blocks → 带坐标的绘制项) ----------------
 
-func _rewrap() -> void:
-	_lines = PackedStringArray()
+func _relayout() -> void:
+	_items = []
+	_total_h = 0.0
 	_scroll = 0.0
 	if _segs.is_empty():
 		return
-	var f := Game.font_body
+	_line_h = int(Game.font_body.get_string_size("文", HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE).y) + 6
 	var maxw := W - TOC_W - 2 * PAD
-	var src := str(_segs[_cur].get("text", ""))
-	for part in src.split("%N"):
+	var y := 0.0
+	for blk in _segs[_cur].get("blocks", []):
+		var kind := str(blk[0])
+		match kind:
+			"h":
+				var hl := _wrap(str(blk[1]), Game.font_title, H_SIZE, maxw)
+				y += 8.0
+				_items.append({"k": "h", "lines": hl, "y": y, "lh": _line_h + 4.0})
+				y += hl.size() * (_line_h + 4.0) + 6.0
+			"p":
+				var pl := _wrap(str(blk[1]), Game.font_body, BODY_SIZE, maxw)
+				_items.append({"k": "p", "lines": pl, "y": y, "lh": float(_line_h)})
+				y += pl.size() * _line_h + 8.0
+			"li":
+				var ll := _wrap(str(blk[1]), Game.font_body, BODY_SIZE, maxw - LI_IND)
+				_items.append({"k": "li", "lines": ll, "y": y, "lh": float(_line_h)})
+				y += ll.size() * _line_h + 3.0
+			"img":
+				y = _layout_img(blk, y, maxw)
+			"tbl":
+				y = _layout_tbl(blk, y, maxw)
+			_:
+				pass
+	_total_h = y
+
+
+## 图片块: 字节 → 纹理 (缓存回 blk), 按正文宽缩放、限高; 配图注排在图下; 失败退化为文字
+func _layout_img(blk: Array, y: float, maxw: float) -> float:
+	var cap := str(blk[2]) if blk.size() > 2 else ""
+	var tex: Variant = blk[4] if blk.size() > 4 else null
+	if tex == null:
+		tex = _load_tex(blk[1], blk[3])
+		if blk.size() > 4:
+			blk[4] = tex
+	if tex == null:
+		var fl := _wrap("[图片缺失] " + cap, Game.font_body, BODY_SIZE, maxw)
+		_items.append({"k": "p", "lines": fl, "y": y, "lh": float(_line_h)})
+		return y + fl.size() * _line_h + 8.0
+	var w := minf(float(tex.get_width()), maxw)
+	var h := float(tex.get_height()) * (w / float(tex.get_width()))
+	if h > IMG_MAX_H:
+		w *= IMG_MAX_H / h
+		h = IMG_MAX_H
+	y += 6.0
+	_items.append({"k": "img", "tex": tex, "w": w, "h": h, "y": y})
+	y += h + 4.0
+	if cap != "":
+		var cl := _wrap(cap, Game.font_body, 13, maxw)
+		_items.append({"k": "cap", "lines": cl, "y": y, "lh": 18.0})
+		y += cl.size() * 18.0
+	return y + 10.0
+
+
+## 表格: 等宽列, 首行表头金色; 单元格不折行 (素材表窄, 超宽截断)
+func _layout_tbl(blk: Array, y: float, maxw: float) -> float:
+	var rows: Array = blk[1]
+	var ncols := 1
+	for r in rows:
+		ncols = maxi(ncols, (r as Array).size())
+	y += 6.0
+	_items.append({"k": "tbl", "rows": rows, "cw": maxw / float(ncols), "y": y, "lh": float(_line_h) + 2.0})
+	return y + rows.size() * (_line_h + 2.0) + 12.0
+
+
+func _load_tex(path: String, b: Variant) -> ImageTexture:
+	if not b is PackedByteArray:
+		return null
+	var img := Image.new()
+	var ext := path.get_extension().to_lower()
+	var ok := false
+	match ext:
+		"png":
+			ok = img.load_png_from_buffer(b) == OK
+		"jpg", "jpeg":
+			ok = img.load_jpg_from_buffer(b) == OK
+		"webp":
+			ok = img.load_webp_from_buffer(b) == OK
+		_:
+			ok = img.load_png_from_buffer(b) == OK or img.load_jpg_from_buffer(b) == OK
+	if not ok:
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+## 按字体实测宽逐字折行 (%N = 强制换行, 兼容旧版纯文本)
+func _wrap(s: String, f: Font, size: int, maxw: float) -> PackedStringArray:
+	var out := PackedStringArray()
+	for part in s.split("%N"):
 		var cur := ""
 		for ch in part:
 			var t := cur + ch
-			if f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE).x > maxw and cur != "":
-				_lines.append(cur)
+			if f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > maxw and cur != "":
+				out.append(cur)
 				cur = ch
 			else:
 				cur = t
-		_lines.append(cur)
-	_line_h = int(f.get_string_size("文", HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE).y) + 6
+		out.append(cur)
+	return out
+
+
+## 超长文本截断加 … (目录条目 / 段头 / 标题用)
+func _clip(s: String, f: Font, size: int, maxw: float) -> String:
+	if f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= maxw:
+		return s
+	var t := s
+	while t.length() > 1 and f.get_string_size(t + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > maxw:
+		t = t.substr(0, t.length() - 2)
+	return t + "…"
 
 
 # ---------------- 输入 ----------------
@@ -126,13 +248,18 @@ func _input(e: InputEvent) -> void:
 			KEY_DOWN:
 				_goto(_cur + 1)
 			KEY_PAGEUP, Pad.LB:      # 手柄 LB 同 PgUp
-				_scroll_body(-_body_view_h())
+				_scroll_body(-_view_h())
 			KEY_PAGEDOWN, Pad.RB:    # 手柄 RB 同 PgDn
-				_scroll_body(_body_view_h())
+				_scroll_body(_view_h())
 			KEY_SPACE, KEY_ENTER, KEY_KP_ENTER:
 				_toggle_mark()
-			Pad.Y:                    # 手柄 Y = 跳到标记段 (没标记时不动)
-				_jump_mark()
+			KEY_T:                   # 切 手动标记 / 自动联动
+				_set_mode(not _auto)
+			Pad.Y:                   # 手柄 Y = 跳到标记段 (手动模式、有标记才动)
+				if not _auto:
+					_jump_mark()
+			Pad.X:                   # 手柄 X = 切模式
+				_set_mode(not _auto)
 			_:
 				return
 		get_viewport().set_input_as_handled()
@@ -146,22 +273,24 @@ func _input(e: InputEvent) -> void:
 			return   # 面板外: 当没按 (背景不吃点击, 防误关)
 		if Rect2(X0 + W - 34, Y0 + 6, 28, 28).has_point(p):   # 右上角 ×
 			close()
-		elif Rect2(X0 + TOC_W + PAD, Y0 + H - 34, 120, 26).has_point(p):   # [标记] 按钮
+		elif Rect2(X0 + TOC_W + PAD, Y0 + H - BOTBAR + 7, 92, 26).has_point(p):   # [标记此处]
 			_toggle_mark()
-		elif p.x < X0 + TOC_W and p.y > Y0 + TOPBAR:   # 目录行
+		elif Rect2(X0 + TOC_W + PAD + 100, Y0 + H - BOTBAR + 7, 96, 26).has_point(p):   # [模式切换]
+			_set_mode(not _auto)
+		elif p.x < X0 + TOC_W and p.y > Y0 + TOPBAR and p.y < Y0 + H - BOTBAR:   # 目录行
 			var k := _top + int((p.y - (Y0 + TOPBAR)) / LINE)
 			if k < _segs.size():
 				_goto(k)
 		get_viewport().set_input_as_handled()
 
 
-func _body_view_h() -> float:
-	return H - TOPBAR - 78
+func _view_h() -> float:
+	return H - TOPBAR - BOTBAR - 30   # 段头占一行 + 底 margin
 
 
 func _goto(k: int) -> void:
 	_cur = clampi(k, 0, _segs.size() - 1)
-	_rewrap()
+	_relayout()
 	if _cur < _top:
 		_top = _cur
 	elif _cur >= _top + _toc_rows():
@@ -169,26 +298,41 @@ func _goto(k: int) -> void:
 	_c.queue_redraw()
 
 
-## 标记 = 把「当前段」记为本攻略的阅读位置 (存设置, 按攻略文件哈希分键); 再按一次取消
+## 标记 = 把「当前段」记为本攻略的阅读位置 (仅手动模式; 存设置, 按攻略文件哈希分键); 再按一次取消。
+## 标记后视图即定位在该段顶部 = "跳转到对应内容"
 func _toggle_mark() -> void:
+	if _auto:
+		return   # 自动联动模式下标记关闭 (避免和地图定位互相覆盖)
 	var id := str(_segs[_cur].get("id", ""))
 	_marked = "" if _marked == id else id
 	Game.set_setting("mods", "guide_mark_%s" % str(_g.get("hash", "")), _marked)
 	_c.queue_redraw()
 
 
-## 手柄 Y: 跳到标记段 (没标记时不动)
+## 手柄 Y (手动模式): 跳到标记段 (没标记时不动)
 func _jump_mark() -> void:
 	if _marked == "":
 		return
-	var at := _segs.find_custom(func(s): return s.id == _marked)
+	var at := _seg_index(_marked)
 	if at >= 0:
 		_goto(at)
 
 
+## 切换定位模式并记住 (按攻略哈希分键): 自动 → 立即按当前地图联动; 手动 → 立即跳上次标记
+func _set_mode(auto: bool) -> void:
+	_auto = auto
+	Game.set_setting("mods", "guide_mode_%s" % str(_g.get("hash", "")), "auto" if auto else "manual")
+	if auto:
+		_locate_map()
+	elif _marked != "":
+		var at := _seg_index(_marked)
+		if at >= 0:
+			_goto(at)
+	_c.queue_redraw()
+
+
 func _scroll_body(dy: float) -> void:
-	var maxs := maxf(_lines.size() * float(_line_h) - _body_view_h() + 20.0, 0.0)
-	_scroll = clampf(_scroll + dy, 0.0, maxs)
+	_scroll = clampf(_scroll + dy, 0.0, maxf(_total_h - _view_h(), 0.0))
 	_c.queue_redraw()
 
 
@@ -203,20 +347,28 @@ func _draw_all() -> void:
 	ci.draw_rect(Rect2(X0, Y0, 2, H), FRAME)
 	ci.draw_rect(Rect2(X0 + W - 2, Y0, 2, H), FRAME)
 	ci.draw_rect(Rect2(X0 + TOC_W, Y0 + 2, 1, H - 4), Color(FRAME, 0.5))
-	# 标题栏 (超长标题按可用宽截断加 …)
+	_draw_topbar(ci)
+	_draw_toc(ci)
+	_draw_body(ci)
+	# 底栏不透明带: 盖住正文/图片的纵向溢出, 保证按钮区干净
+	ci.draw_rect(Rect2(X0 + TOC_W + 2, Y0 + H - BOTBAR, W - TOC_W - 4, BOTBAR - 2), BG)
+	ci.draw_rect(Rect2(X0 + TOC_W + 2, Y0 + H - BOTBAR, W - TOC_W - 4, 1), Color(FRAME, 0.4))
+	_draw_botbar(ci)
+
+
+func _draw_topbar(ci: Control) -> void:
+	# 标题超长按剩余宽截断 (右侧固定留给 作者信息 + 模式徽章 + 关闭)
 	var tf := Game.font_title
-	var t := str(_g.get("title", "攻略"))
-	var maxw := W - 260 - PAD - 10   # 右侧留给作者信息与关闭按钮
-	while t.length() > 1 and tf.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE).x > maxw:
-		t = t.substr(0, t.length() - 2)
-	if t != str(_g.get("title", "攻略")):
-		t += "…"
-	_text(tf, t, Vector2(X0 + PAD, Y0 + 30), TITLE_SIZE, TITLE_COL)
 	var by := str(_g.get("author", ""))
-	if by != "":
-		_text(Game.font_body, "作者: %s · %d 段" % [by, _segs.size()], Vector2(X0 + W - 260, Y0 + 28), 13, DIM_COL)
+	var author_s := "作者: %s · %d 章" % [by, _segs.size()] if by != "" else "%d 章" % _segs.size()
+	var aw := tf.get_string_size(author_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	_text(tf, _clip(str(_g.get("title", "攻略")), tf, TITLE_SIZE, W - aw - 60),
+		Vector2(X0 + PAD, Y0 + 30), TITLE_SIZE, TITLE_COL)
+	_text(Game.font_body, author_s, Vector2(X0 + W - 28 - aw, Y0 + 28), 13, DIM_COL)
 	_text(Game.font_body, "×", Vector2(X0 + W - 28, Y0 + 28), 20, DIM_COL)
-	# 目录
+
+
+func _draw_toc(ci: Control) -> void:
 	var rows := _toc_rows()
 	for k in rows:
 		var i := _top + k
@@ -228,45 +380,123 @@ func _draw_all() -> void:
 			ci.draw_rect(Rect2(X0 + 4, y - LINE + 5, TOC_W - 8, LINE), SEL_COL)
 		if str(s.get("id", "")) == _marked:
 			_text(Game.font_body, "●", Vector2(X0 + 8, y), 12, MARK_COL)
-		_text(Game.font_body, str(s.get("section", s.get("id", ""))), Vector2(X0 + 22, y), 14,
-			BODY_COL if i == _cur else DIM_COL)
+		# 条目宽度锁定 TOC_W (圆点位 + 左右边距), 超长截断 —— 不再溢出到正文列
+		_text(Game.font_body, _clip(str(s.get("section", s.get("id", ""))), Game.font_body, 14, TOC_W - 40),
+			Vector2(X0 + 22, y), 14, BODY_COL if i == _cur else DIM_COL)
 	if _top > 0:
 		_text(Game.font_body, "▲", Vector2(X0 + TOC_W / 2.0 - 6, Y0 + TOPBAR - 6), 12, DIM_COL)
 	if _top + rows < _segs.size():
-		_text(Game.font_body, "▼", Vector2(X0 + TOC_W / 2.0 - 6, Y0 + H - 22), 12, DIM_COL)
-	# 正文
-	var seg: Dictionary = _segs[_cur] if _cur < _segs.size() else {}
+		_text(Game.font_body, "▼", Vector2(X0 + TOC_W / 2.0 - 6, Y0 + H - BOTBAR - 6), 12, DIM_COL)
+
+
+func _draw_body(ci: Control) -> void:
+	if _segs.is_empty():
+		return
+	var seg: Dictionary = _segs[_cur]
 	var bx := X0 + TOC_W + PAD
-	var byy := Y0 + TOPBAR + 8
-	# 地图联动定位到本章时, 段头加一个提示 (只本次打开显示, 手动换段后消失)
-	var tag := "　· 当前地点" if _from_map and str(seg.get("id", "")) == str(_g.get("maps", {}).get(str(map_id), "")) else ""
-	_text(Game.font_body, "[%d/%d] %s%s" % [_cur + 1, _segs.size(), str(seg.get("section", "")), tag],
-		Vector2(bx, byy), 15, TITLE_COL if tag == "" else MARK_COL)
-	var f := Game.font_body
-	var vy := byy + 14
-	var drawn := 0.0
-	var i0 := int(_scroll / _line_h)
-	for i in range(i0, _lines.size()):
-		var y := vy + (i - i0) * _line_h - fmod(_scroll, _line_h)
-		if y > Y0 + H - 46:
+	var vy := Y0 + TOPBAR + 8.0
+	# 段头: [n/30] 章名 (+当前地点徽章 / 模式徽章), 超宽截断
+	var sid := str(seg.get("id", ""))
+	var tag := ""
+	if _auto and sid != "" and sid == _map_seg_id():
+		tag = "　· 当前地点"
+	var head := "[%d/%d] %s%s" % [_cur + 1, _segs.size(), str(seg.get("section", "")), tag]
+	_text(Game.font_body, _clip(head, Game.font_body, 15, W - TOC_W - 2 * PAD - 10),
+		Vector2(bx, vy), 15, TITLE_COL if tag == "" else MARK_COL)
+	var top_y := vy + 20.0
+	var bot_y := Y0 + H - BOTBAR - 4.0
+	# 可见项才画 (项都带绝对 y, 滚动 = 整体偏移); 每项内逐行截断, 不允许溢进底栏
+	for it in _items:
+		var y0 := top_y + float(it.y) - _scroll
+		if y0 + float(it.get("lh", _line_h)) < top_y:
+			continue
+		if y0 > bot_y:
 			break
-		ci.draw_string(f, Vector2(bx, y), _lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
-		drawn += _line_h
-	var maxs := maxf(_lines.size() * float(_line_h) - _body_view_h() + 20.0, 0.0)
+		match str(it.k):
+			"h":
+				var yy := y0
+				ci.draw_rect(Rect2(bx, y0 - 10, W - TOC_W - 2 * PAD, 1), HRULE)
+				for ln in it.lines:
+					if yy > bot_y:
+						break
+					_text(Game.font_title, ln, Vector2(bx, yy), H_SIZE, TITLE_COL)
+					yy += float(it.lh)
+			"p":
+				var yy := y0
+				for ln in it.lines:
+					if yy > bot_y:
+						break
+					ci.draw_string(Game.font_body, Vector2(bx, yy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
+					yy += float(it.lh)
+			"li":
+				var yy := y0
+				if yy <= bot_y:
+					_text(Game.font_body, "·", Vector2(bx + 4, yy), BODY_SIZE, FRAME)
+				for ln in it.lines:
+					if yy > bot_y:
+						break
+					ci.draw_string(Game.font_body, Vector2(bx + LI_IND, yy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE, BODY_COL)
+					yy += float(it.lh)
+			"cap":
+				var yy := y0
+				for ln in it.lines:
+					if yy > bot_y:
+						break
+					_text(Game.font_body, ln, Vector2(bx, yy), 13, DIM_COL)
+					yy += float(it.lh)
+			"img":
+				var itex: ImageTexture = it.tex
+				var dw := Rect2(bx + (W - TOC_W - 2 * PAD - float(it.w)) / 2.0, y0, float(it.w), float(it.h))
+				ci.draw_texture_rect(itex, dw, false)
+				ci.draw_rect(dw, Color(FRAME, 0.7), false, 1.0)
+			"tbl":
+				var yy := y0
+				var cw: float = it.cw
+				for ri in it.rows.size():
+					if yy > bot_y:
+						break
+					var r: Array = it.rows[ri]
+					if ri == 0:
+						ci.draw_rect(Rect2(bx, yy - 14, cw * r.size(), 1), HRULE)
+					for c in r.size():
+						_text(Game.font_body, _clip(str(r[c]), Game.font_body, BODY_SIZE, cw - 8),
+							Vector2(bx + c * cw + 4, yy), BODY_SIZE, TITLE_COL if ri == 0 else BODY_COL)
+					yy += float(it.lh)
+	var maxs := maxf(_total_h - _view_h(), 0.0)
 	if maxs > 0:   # 右侧滚动条
-		var bh: float = maxf(_body_view_h() * _body_view_h() / (_lines.size() * float(_line_h)), 24.0)
+		var bh: float = maxf(_view_h() * _view_h() / maxf(_total_h, 1.0), 24.0)
 		var tt := _scroll / maxs
-		ci.draw_rect(Rect2(X0 + W - 8, vy + tt * (_body_view_h() - bh), 3, bh), Color(0.7, 0.6, 0.4, 0.7))
-	# 底栏按钮与帮助
-	var mtext := "取消标记" if _marked == str(seg.get("id", "")) else "标记此处"
-	var hot := _marked == str(seg.get("id", ""))
-	ci.draw_rect(Rect2(X0 + TOC_W + PAD, Y0 + H - 34, 92, 26), Color(FRAME, 0.35 if not hot else 0.7))
-	_text(Game.font_body, mtext, Vector2(X0 + TOC_W + PAD + 10, Y0 + H - 15), 14, TITLE_COL)
-	# 手柄插着时提示手柄键 (两套都写会超出底栏宽度)
+		ci.draw_rect(Rect2(X0 + W - 8, top_y + tt * (_view_h() - bh), 3, bh), Color(0.7, 0.6, 0.4, 0.7))
+
+
+func _draw_botbar(ci: Control) -> void:
+	var bx := X0 + TOC_W + PAD
+	var by := Y0 + H - BOTBAR + 7
+	var hot := false
+	if not _auto and not _segs.is_empty():
+		hot = _marked == str(_segs[_cur].get("id", ""))
+	# [标记此处] —— 仅手动模式可用 (自动模式下置灰)
+	ci.draw_rect(Rect2(bx, by, 92, 26), Color(FRAME, 0.7 if hot else (0.35 if not _auto else 0.12)))
+	_text(Game.font_body, "取消标记" if hot else "标记此处", Vector2(bx + 10, by + 18), 14,
+		TITLE_COL if not _auto else DIM_COL)
+	# [定位模式]
+	ci.draw_rect(Rect2(bx + 100, by, 96, 26), Color(0.35, 0.5, 0.68, 0.5))
+	_text(Game.font_body, "自动联动" if _auto else "手动标记", Vector2(bx + 110, by + 18), 14,
+		Color(0.85, 0.92, 1))
+	# 帮助两行 (按 手柄/键鼠 + 模式 区分, 长度控制在按钮右侧剩余宽内)
 	var pad_on := not Input.get_connected_joypads().is_empty()
-	var help := "A 标记 · LB/RB 翻页 · 十字 换段 · B 关闭 · Y 跳标记" if pad_on \
-		else "Space 标记 · 滚轮/PgUp PgDn 翻页 · ↑↓ 换段 · Esc 关闭"
-	_text(Game.font_body, help, Vector2(X0 + TOC_W + 130, Y0 + H - 15), 13, DIM_COL)
+	var help := ""
+	var note := ""
+	if pad_on:
+		help = "A 标记 · X 切模式 · B 关闭" if not _auto else "X 切模式 · B 关闭"
+		note = "LB/RB 翻页 · Y 跳标记 · 打开跳回标记处" if not _auto else "LB/RB 翻页 · 按当前地图定位章节"
+	else:
+		help = "Space 标记 · T 切模式 · Esc 关闭" if not _auto else "T 切模式 · Esc 关闭"
+		note = "翻页: 滚轮/PgDn · 换段: ↑↓ · 打开跳回标记处" if not _auto else "翻页: 滚轮/PgDn · 换段: ↑↓ · 按地图自动定位"
+	var help_maxw := W - TOC_W - PAD - 208 - 12
+	_text(Game.font_body, _clip(help, Game.font_body, 12, help_maxw), Vector2(bx + 208, by + 18), 12, DIM_COL)
+	_text(Game.font_body, _clip(note, Game.font_body, 12, help_maxw),
+		Vector2(bx + 208, by + 34), 12, Color(DIM_COL, 0.75))
 
 
 func _text(f: Font, s: String, at: Vector2, size: int, col: Color) -> void:
