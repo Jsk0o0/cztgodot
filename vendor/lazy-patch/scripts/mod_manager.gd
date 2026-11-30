@@ -41,7 +41,8 @@ extends Node
 ##                    多个 mod 写了同一节: 后加载的整节生效 (记一条冲突)
 ##     "guide":       {"keys": ["F9"], "file": "guide.json"}  大地图上一个键开合「攻略」面板 (原版没有; 键名同 find_keycode_from_string,
 ##                    按着 Shift / Ctrl / Alt 时不算)。file 指向 mod 里的攻略数据:
-##                      {"title": 显示标题, "author": 作者 (可省), "segments": [{"id": "s1", "section": "章节名", "text": "正文"}]}
+##                      {"title": 显示标题, "author": 作者 (可省), "segments": [{"id": "s1", "section": "章节名", "text": "正文"}],
+##                       "maps": {"12201": "s1"}}   maps 可省: {地图ID: 段id}, 打开面板自动跳到当前地点那章 (没映射的地图回退到上次标记)
 ##                    id 唯一 (非空字符串), section ≤ 40 字, text 非空, 段数 ≤ 500, 数据文件 ≤ 8MB; %N = 换行
 ##                    面板记住上次标记的 id, 下次打开直接跳过去 (标记按攻略文件内容的哈希存设置, 换攻略不串位)
 ## 符号引用 (加载时换成实际编号, 原版的东西直接写数字):
@@ -606,9 +607,21 @@ func _tweak_guide(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
 			return null
 		ids[sid] = true
 		out_segs.append({"id": sid, "section": str(sgm.get("section", "")).left(120), "text": text})
+	# 可选 maps = {地图ID字符串: 段id}: 进面板自动定位到当前地点章节; 键必须数字、值必须是已有段
+	var out_maps := {}
+	var mpv: Variant = (g as Dictionary).get("maps", {})
+	if not mpv is Dictionary:
+		_reject(m, "攻略 maps 要写成 {地图ID: 段id} 对象")
+		return null
+	for mk in mpv:
+		var seg_id := str(mpv[mk])
+		if not str(mk).is_valid_int() or not ids.has(seg_id):
+			_reject(m, "攻略 maps 的键要数字地图ID、值要是已有的段id: %s" % str(mk))
+			return null
+		out_maps[str(mk)] = seg_id
 	return {"keys": codes, "title": str((g as Dictionary).get("title", "攻略")).left(60),
 		"author": str((g as Dictionary).get("author", "")).left(60), "segments": out_segs,
-		"hash": _sha16(b)}
+		"maps": out_maps, "hash": _sha16(b)}
 
 
 ## 攻略文件内容 → 16 位十六进制哈希 (标记按它存设置; 同 Pod._sha256 的用法, 只取前 8 字节)
@@ -774,9 +787,12 @@ func field_menu_page(e: InputEventKey) -> String:
 
 
 ## 大地图: 这个键是不是 mod 加的「开合攻略面板」键 (规则同 field_menu); 是 → true
+## 额外认手柄虚拟键 Pad.GUIDE (Xbox 西瓜键 / PS Home 由 pad.gd 转成 KEY_F20): 攻略 mod 不用声明它也能用手柄开
 func guide_key(e: InputEventKey) -> bool:
 	var g: Dictionary = tweaks.get("guide", {})
-	return not g.is_empty() and not (e.shift_pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed) and e.keycode in g.keys
+	if g.is_empty() or e.shift_pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
+		return false
+	return e.keycode in g.keys or e.keycode == Pad.GUIDE
 
 
 func _reject(m: Dictionary, msg: String) -> void:

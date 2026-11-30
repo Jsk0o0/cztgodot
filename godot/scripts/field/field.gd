@@ -2588,6 +2588,7 @@ func _open_guide() -> void:
 		player.play(IDLE_POSE)
 	var g := GuidePanel.new()
 	g.name = "GuidePanel"
+	g.map_id = map_id   # guide.json 有 maps 联动表时, 面板打开自动定位到当前地点章节
 	add_child(g)
 	await g.closed
 	busy = false

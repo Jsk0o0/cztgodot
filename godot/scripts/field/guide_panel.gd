@@ -3,10 +3,13 @@ extends CanvasLayer
 ## 创意工坊 tweaks.json guide: 大地图攻略面板 (原版没有; 字段见 mod_manager.gd 头部 guide 节)
 ## 布局 800×600: 左 200px 章节目录 (↑↓ 选 / 点击 / Enter 跳转), 右侧正文 (滚轮 / PgUp PgDn / 上下键滚动),
 ##   Space 或点「标记」按钮给当前段打标; 标记按攻略文件哈希存设置 (Game settings, mods/guide_mark_<hash>),
-##   下次打开直接跳到标记段。Esc / 再按攻略键 / 点右上关闭。
-## 打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
+##   下次打开直接跳到标记段。guide.json 有 maps 联动表时, field 传 map_id → 打开直接定位当前地点章节 (顶栏提示)。
+## 手柄: Guide 键开合 (pad.gd → KEY_F20), 十字键换段, A(Space) 标记, B(Esc) 关闭, LB/RB(F14/F15) 翻页, Y(F13) 跳标记段。
+## Esc / 再按攻略键 / 点右上关闭。打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
 
 signal closed
+
+var map_id := 0           # field 在 add_child 前写入; guide.json maps 命中 → 打开直接定位该章
 
 const X0 := 40.0          # 面板左上
 const Y0 := 30.0
@@ -34,6 +37,7 @@ var _scroll := 0.0        # 正文滚动 (px)
 var _lines: PackedStringArray = PackedStringArray()
 var _line_h := LINE
 var _marked := ""         # 当前攻略的标记段 id (设置里读回)
+var _from_map := false    # 本次打开是地图联动定位的 (顶栏提示用)
 var _c: Control           # 绘制宿主
 var _open := true
 
@@ -45,6 +49,13 @@ func _ready() -> void:
 	_marked = str(Game.get_setting("mods", "guide_mark_%s" % str(_g.get("hash", "")), ""))
 	var at := _segs.find_custom(func(s): return s.id == _marked)
 	_cur = maxi(at, 0)
+	# 地图联动: guide.json maps 命中当前地图 → 直接定位该章 (优先于上次标记; 命中提示显示在顶栏)
+	var mp: Dictionary = _g.get("maps", {})
+	if map_id != 0 and mp.has(str(map_id)):
+		var mi := _segs.find_custom(func(s): return s.id == str(mp[str(map_id)]))
+		if mi >= 0:
+			_cur = mi
+			_from_map = true
 	_sync_marked_index()
 	_c = Control.new()
 	_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -114,12 +125,14 @@ func _input(e: InputEvent) -> void:
 				_goto(_cur - 1)
 			KEY_DOWN:
 				_goto(_cur + 1)
-			KEY_PAGEUP:
+			KEY_PAGEUP, Pad.LB:      # 手柄 LB 同 PgUp
 				_scroll_body(-_body_view_h())
-			KEY_PAGEDOWN:
+			KEY_PAGEDOWN, Pad.RB:    # 手柄 RB 同 PgDn
 				_scroll_body(_body_view_h())
 			KEY_SPACE, KEY_ENTER, KEY_KP_ENTER:
 				_toggle_mark()
+			Pad.Y:                    # 手柄 Y = 跳到标记段 (没标记时不动)
+				_jump_mark()
 			_:
 				return
 		get_viewport().set_input_as_handled()
@@ -162,6 +175,15 @@ func _toggle_mark() -> void:
 	_marked = "" if _marked == id else id
 	Game.set_setting("mods", "guide_mark_%s" % str(_g.get("hash", "")), _marked)
 	_c.queue_redraw()
+
+
+## 手柄 Y: 跳到标记段 (没标记时不动)
+func _jump_mark() -> void:
+	if _marked == "":
+		return
+	var at := _segs.find_custom(func(s): return s.id == _marked)
+	if at >= 0:
+		_goto(at)
 
 
 func _scroll_body(dy: float) -> void:
@@ -216,8 +238,10 @@ func _draw_all() -> void:
 	var seg: Dictionary = _segs[_cur] if _cur < _segs.size() else {}
 	var bx := X0 + TOC_W + PAD
 	var byy := Y0 + TOPBAR + 8
-	_text(Game.font_body, "[%d/%d] %s" % [_cur + 1, _segs.size(), str(seg.get("section", ""))],
-		Vector2(bx, byy), 15, TITLE_COL)
+	# 地图联动定位到本章时, 段头加一个提示 (只本次打开显示, 手动换段后消失)
+	var tag := "　· 当前地点" if _from_map and str(seg.get("id", "")) == str(_g.get("maps", {}).get(str(map_id), "")) else ""
+	_text(Game.font_body, "[%d/%d] %s%s" % [_cur + 1, _segs.size(), str(seg.get("section", "")), tag],
+		Vector2(bx, byy), 15, TITLE_COL if tag == "" else MARK_COL)
 	var f := Game.font_body
 	var vy := byy + 14
 	var drawn := 0.0
@@ -238,8 +262,11 @@ func _draw_all() -> void:
 	var hot := _marked == str(seg.get("id", ""))
 	ci.draw_rect(Rect2(X0 + TOC_W + PAD, Y0 + H - 34, 92, 26), Color(FRAME, 0.35 if not hot else 0.7))
 	_text(Game.font_body, mtext, Vector2(X0 + TOC_W + PAD + 10, Y0 + H - 15), 14, TITLE_COL)
-	_text(Game.font_body, "Space 标记 · 滚轮/PgUp PgDn 翻页 · ↑↓ 换段 · Esc 关闭",
-		Vector2(X0 + TOC_W + 130, Y0 + H - 15), 13, DIM_COL)
+	# 手柄插着时提示手柄键 (两套都写会超出底栏宽度)
+	var pad_on := not Input.get_connected_joypads().is_empty()
+	var help := "A 标记 · LB/RB 翻页 · 十字 换段 · B 关闭 · Y 跳标记" if pad_on \
+		else "Space 标记 · 滚轮/PgUp PgDn 翻页 · ↑↓ 换段 · Esc 关闭"
+	_text(Game.font_body, help, Vector2(X0 + TOC_W + 130, Y0 + H - 15), 13, DIM_COL)
 
 
 func _text(f: Font, s: String, at: Vector2, size: int, col: Color) -> void:

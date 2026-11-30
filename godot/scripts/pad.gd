@@ -8,7 +8,8 @@ extends Node
 ##   0x10c / 0x10d 按钮 4 / 5: 地图和自在页按住转向左 / 右; 天书放置时旋转
 ## 按钮序号按 Xbox 手柄的 DirectInput 顺序对到 A B X Y LB RB; PS 手柄按位置对应 (叉 = A, 圈 = B, 方块 = X, 三角 = Y, L1, R1)
 ## 以下是原版没有、为现代手柄加的 (原版的手柄按不到这些功能): 十字键 = 方向, 右摇杆转镜头, Start / Options 开主菜单,
-##   Back / Share = M 小地图, 按下左摇杆 = R 跑走切换, 按下右摇杆 = Tab 镜头回正, 战斗里 X = Q 逃跑 / Y = A 自动, 法阵谜题 X / LB / RB 旋转
+##   Back / Share = M 小地图, 按下左摇杆 = R 跑走切换, 按下右摇杆 = Tab 镜头回正, 战斗里 X = Q 逃跑 / Y = A 自动, 法阵谜题 X / LB / RB 旋转,
+##   Guide (Xbox 西瓜键 / PS Home) = mod 攻略面板的 guide.keys 键 (mod_manager guide_key 认 KEY_F20; 没装攻略 mod 时没人认它)
 
 ## 虚拟键: 只有个别画面认, 其他画面当没按
 const X := KEY_F16
@@ -17,11 +18,12 @@ const LB := KEY_F14
 const RB := KEY_F15
 const START := KEY_F17
 const CONFIRM_ONLY := KEY_F18   # 只认 Enter 不认空格的地方 (0x450b44: Enter / 0xa0 / 0x108)
+const GUIDE := KEY_F20          # mod 攻略面板开合键 (guide_key 特判此虚拟键)
 
 const BUTTONS := {
 	JOY_BUTTON_A: [KEY_SPACE, CONFIRM_ONLY], JOY_BUTTON_B: [KEY_ESCAPE], JOY_BUTTON_X: [X], JOY_BUTTON_Y: [Y],
 	JOY_BUTTON_LEFT_SHOULDER: [LB], JOY_BUTTON_RIGHT_SHOULDER: [RB], JOY_BUTTON_START: [START], JOY_BUTTON_BACK: [KEY_M],
-	JOY_BUTTON_LEFT_STICK: [KEY_R], JOY_BUTTON_RIGHT_STICK: [KEY_TAB],
+	JOY_BUTTON_LEFT_STICK: [KEY_R], JOY_BUTTON_RIGHT_STICK: [KEY_TAB], JOY_BUTTON_GUIDE: [GUIDE],
 	JOY_BUTTON_DPAD_UP: [KEY_UP], JOY_BUTTON_DPAD_DOWN: [KEY_DOWN], JOY_BUTTON_DPAD_LEFT: [KEY_LEFT], JOY_BUTTON_DPAD_RIGHT: [KEY_RIGHT]}
 ## 原版死区 10%, 但原版面向数字方向; 模拟摇杆用 10% 时稍微偏一点就变成斜走, 这里放宽
 const STICK := 0.4
