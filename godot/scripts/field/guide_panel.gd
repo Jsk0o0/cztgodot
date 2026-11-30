@@ -7,8 +7,9 @@ extends CanvasLayer
 ##   自动联动 = 打开跳当前地点章 (guide.json maps); 手动标记 = 「标记此处」可用 (Space / A), 打开跳上次标记。
 ## 阅读位置: 关闭时记 段+滚动 (guide_pos_<哈希>), 再打开落回原段原滚动 (自动模式若换了地图仍以新地点章为准)。
 ## 插图: 悬停高亮, 点击弹出全屏放大 (再点任意处 / Esc / 攻略键收起, 不影响面板)。
-## 手柄: Guide 键开合 (pad.gd → KEY_F20), 十字键换段, A(Space) 标记, B(Esc) 关闭, LB/RB(F14/F15) 翻页,
-##   Y(F13) 跳标记段, X(F16) 切模式。Esc / 再按攻略键 / 点右上关闭。
+##   看图焦点 (手柄友好): ←/→ (手柄十字键) 在当前可见图片间移动焦点, A/Space 放大焦点图, B/Esc 收起。
+## 手柄: 攻略键开合 (pad.gd: Guide 键或 LT+R3 → KEY_F20), 十字键上/下换段 · 左/右选图, A(Space) 看图/标记,
+##   B(Esc) 关闭, LB/RB(F14/F15) 翻页, Y(F13) 跳标记段, X(F16) 切模式。Esc / 再按攻略键 / 点右上关闭。
 ## 打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
 
 signal closed
@@ -51,6 +52,8 @@ var _auto := true         # true = 自动联动 (按当前地图定位); false =
 var _view_tex: ImageTexture   # 放大查看中的插图 (null = 无)
 var _img_hits: Array = []     # 每次绘制重建: [{"r": 屏幕 Rect2, "tex": ImageTexture}]
 var _hover: ImageTexture      # 悬停中的插图 (高亮 + 提示; null = 无)
+var _focus_tex: ImageTexture  # 键盘/手柄看图焦点 (十字键←→选图, A 放大; 与 hover 同样高亮)
+var _focus_i := -1            # 焦点在当前段图片列表 (_img_list) 中的下标
 var _c: Control           # 绘制宿主
 var _open := true
 
@@ -134,6 +137,8 @@ func _relayout() -> void:
 	_items = []
 	_total_h = 0.0
 	_scroll = 0.0
+	_focus_tex = null   # 换段 = 看图焦点失效
+	_focus_i = -1
 	if _segs.is_empty():
 		return
 	_line_h = int(Game.font_body.get_string_size("文", HORIZONTAL_ALIGNMENT_LEFT, -1, BODY_SIZE).y) + 6
@@ -275,12 +280,23 @@ func _input(e: InputEvent) -> void:
 				_goto(_cur - 1)
 			KEY_DOWN:
 				_goto(_cur + 1)
+			KEY_LEFT:                # 看图焦点: 上一张图 (自动滚进视口)
+				_focus_img(-1)
+			KEY_RIGHT:               # 看图焦点: 下一张图
+				_focus_img(1)
 			KEY_PAGEUP, Pad.LB:      # 手柄 LB 同 PgUp
 				_scroll_body(-_view_h())
 			KEY_PAGEDOWN, Pad.RB:    # 手柄 RB 同 PgDn
 				_scroll_body(_view_h())
 			KEY_SPACE, KEY_ENTER, KEY_KP_ENTER:
-				_toggle_mark()
+				if _view_tex != null:
+					_view_tex = null   # A/B 同 Esc: 放大中 = 收图
+					_c.queue_redraw()
+				elif _focus_tex != null:
+					_view_tex = _focus_tex   # A = 放大焦点图
+					_c.queue_redraw()
+				else:
+					_toggle_mark()
 			KEY_T:                   # 切 手动标记 / 自动联动
 				_set_mode(not _auto)
 			Pad.Y:                   # 手柄 Y = 跳到标记段 (手动模式、有标记才动)
@@ -398,6 +414,33 @@ func _set_mode(auto: bool) -> void:
 ## 目录滚轮滚动 (每次一行)
 func _scroll_toc(d: int) -> void:
 	_top = clampi(_top + d, 0, maxi(_segs.size() - _toc_rows(), 0))
+	_c.queue_redraw()
+
+
+## 看图焦点 (手柄/键盘): 在当前段图片间移动 (d=±1), 自动滚动把图完整带进视口; A/Space 放大
+func _focus_img(d: int) -> void:
+	var imgs: Array = []
+	for k in _items.size():
+		if _items[k].k == "img":
+			imgs.append(k)
+	if imgs.is_empty():
+		return
+	var at := 0
+	if _focus_i >= 0:
+		var pos := imgs.find(_focus_i)
+		at = clampi(pos + d, 0, imgs.size() - 1)
+	_focus_i = imgs[at]
+	var it: Dictionary = _items[_focus_i]
+	var ih := float(it.h)
+	var top_y := Y0 + TOPBAR + 28.0   # 与 _draw_body 视口一致 (段头下方)
+	var bot_y := Y0 + H - BOTBAR - 4.0
+	var want := float(it.y)
+	var maxs := maxf(_total_h - (bot_y - top_y), 0.0)
+	if float(it.y) - _scroll < 0.0:
+		_scroll = want   # 图顶贴视口顶
+	elif float(it.y) + ih - _scroll > bot_y - top_y:
+		_scroll = clampf(want + ih - (bot_y - top_y), 0.0, maxs)
+	_focus_tex = it.get("tex", null)
 	_c.queue_redraw()
 
 
@@ -560,11 +603,12 @@ func _draw_body(ci: Control) -> void:
 						Rect2(ix, vy0, iw, vis),
 						Rect2(0.0, (vy0 - y0) / ih * th, tw, vis / ih * th))
 					ci.draw_rect(Rect2(ix, vy0, iw, vis), Color(FRAME, 0.7), false, 1.0)
-					# 命中区 = 可见部分 (点图 = 放大); 悬停时金框高亮 + 角标提示
+					# 命中区 = 可见部分 (点图 = 放大); 悬停/看图焦点高亮 + 角标提示
 					_img_hits.append({"r": Rect2(ix, vy0, iw, vis), "tex": itex})
-					if itex == _hover:
+					if itex == _hover or itex == _focus_tex:
 						ci.draw_rect(Rect2(ix, vy0, iw, vis), MARK_COL, false, 2.0)
-						_text(Game.font_body, "点击放大", Vector2(ix + iw - 64, vy0 + 16), 12, MARK_COL)
+						_text(Game.font_body, "点击放大" if itex == _hover else "A 放大",
+							Vector2(ix + iw - 64, vy0 + 16), 12, MARK_COL)
 			"tbl":
 				var yy := y0
 				var cw: float = it.cw
@@ -600,16 +644,16 @@ func _draw_botbar(ci: Control) -> void:
 	ci.draw_rect(Rect2(bx + 100, by, 96, 26), Color(0.35, 0.5, 0.68, 0.5))
 	_text(Game.font_body, "自动联动" if _auto else "手动标记", Vector2(bx + 110, by + 18), 14,
 		Color(0.85, 0.92, 1))
-	# 帮助两行 (按 手柄/键鼠 + 模式 区分, 长度控制在按钮右侧剩余宽内)
+	# 帮助两行 (按 手柄/键鼠 + 模式 区分, 超长 _clip 截断)
 	var pad_on := not Input.get_connected_joypads().is_empty()
 	var help := ""
 	var note := ""
 	if pad_on:
-		help = "A 标记 · X 切模式 · B 关闭" if not _auto else "X 切模式 · B 关闭"
-		note = "LB/RB 翻页 · Y 跳标记 · 打开跳回标记处" if not _auto else "LB/RB 翻页 · 按当前地图定位章节"
+		help = "A 看图/标记 · X 切模式 · B 关闭" if not _auto else "A 看图 · X 切模式 · B 关闭"
+		note = "十字键 ↑↓换段 ←→选图 LB/RB 翻页 · Y 跳标记" if not _auto else "十字键 ↑↓换段 ←→选图 LB/RB 翻页 · 按地图定位"
 	else:
 		help = "Space 标记 · T 切模式 · Esc 关闭" if not _auto else "T 切模式 · Esc 关闭"
-		note = "翻页: 滚轮/PgDn · 换段: ↑↓ · 打开跳回标记处" if not _auto else "翻页: 滚轮/PgDn · 换段: ↑↓ · 按地图自动定位"
+		note = "滚轮翻页 · ↑↓换段 · ←→/点击看图 · 关后记位" if not _auto else "滚轮翻页 · ↑↓换段 · ←→/点击看图 · 关后记位"
 	var help_maxw := W - TOC_W - PAD - 208 - 12
 	_text(Game.font_body, _clip(help, Game.font_body, 12, help_maxw), Vector2(bx + 208, by + 18), 12, DIM_COL)
 	_text(Game.font_body, _clip(note, Game.font_body, 12, help_maxw),

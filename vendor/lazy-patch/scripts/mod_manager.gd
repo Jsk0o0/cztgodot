@@ -848,7 +848,7 @@ func field_menu_page(e: InputEventKey) -> String:
 
 
 ## 大地图: 这个键是不是 mod 加的「开合攻略面板」键 (规则同 field_menu); 是 → true
-## 额外认手柄虚拟键 Pad.GUIDE (Xbox 西瓜键 / PS Home 由 pad.gd 转成 KEY_F20): 攻略 mod 不用声明它也能用手柄开
+## 额外认手柄虚拟键 Pad.GUIDE (pad.gd 转 KEY_F20: Xbox 西瓜键 / PS Home, 或任意手柄 LT+R3): 攻略 mod 不用声明它也能用手柄开
 func guide_key(e: InputEventKey) -> bool:
 	var g: Dictionary = tweaks.get("guide", {})
 	if g.is_empty() or e.shift_pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
