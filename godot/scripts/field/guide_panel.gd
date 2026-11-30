@@ -5,6 +5,8 @@ extends CanvasLayer
 ##   段落 p / 列表项 li (圆点缩进) / 小标题 h / 插图 img (按正文宽缩放 + 配图注) / 表格 tbl (首行表头)。
 ## 定位模式 (底栏按钮 / T / 手柄X 切换, 按攻略哈希存设置):
 ##   自动联动 = 打开跳当前地点章 (guide.json maps); 手动标记 = 「标记此处」可用 (Space / A), 打开跳上次标记。
+## 阅读位置: 关闭时记 段+滚动 (guide_pos_<哈希>), 再打开落回原段原滚动 (自动模式若换了地图仍以新地点章为准)。
+## 插图: 悬停高亮, 点击弹出全屏放大 (再点任意处 / Esc / 攻略键收起, 不影响面板)。
 ## 手柄: Guide 键开合 (pad.gd → KEY_F20), 十字键换段, A(Space) 标记, B(Esc) 关闭, LB/RB(F14/F15) 翻页,
 ##   Y(F13) 跳标记段, X(F16) 切模式。Esc / 再按攻略键 / 点右上关闭。
 ## 打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
@@ -46,6 +48,9 @@ var _total_h := 0.0       # 排版总高
 var _line_h := 22.0
 var _marked := ""         # 本攻略的标记段 id (设置里读回)
 var _auto := true         # true = 自动联动 (按当前地图定位); false = 手动标记
+var _view_tex: ImageTexture   # 放大查看中的插图 (null = 无)
+var _img_hits: Array = []     # 每次绘制重建: [{"r": 屏幕 Rect2, "tex": ImageTexture}]
+var _hover: ImageTexture      # 悬停中的插图 (高亮 + 提示; null = 无)
 var _c: Control           # 绘制宿主
 var _open := true
 
@@ -59,9 +64,20 @@ func _ready() -> void:
 	var saved := str(Game.get_setting("mods", "guide_mode_%s" % str(_g.get("hash", "")), ""))
 	_auto = saved == "auto" if saved in ["auto", "manual"] else has_maps
 	_cur = maxi(_seg_index(_marked), 0)
-	if _auto and _locate_map():
-		pass   # 打开直接落在当前地点章
-	_sync_toc()
+	# 打开落点优先级: 自动模式=当前地点章; 手动模式=标记段; 都没有 → 上次阅读位置 (段+滚动)
+	var anchor := _auto and _locate_map()
+	var pos: Variant = Game.get_setting("mods", "guide_pos_%s" % str(_g.get("hash", "")), {})
+	var rest: bool = not anchor and not (_marked != "" and _seg_index(_marked) >= 0) \
+		and pos is Dictionary and pos.has("seg")
+	if rest:
+		var at := _seg_index(str(pos.get("seg", "")))
+		if at >= 0:
+			_cur = at
+		else:
+			rest = false
+	_sync_toc()   # 排版后 _scroll 归零, 再恢复
+	if rest:
+		_scroll = clampf(float(pos.get("scroll", 0.0)), 0.0, maxf(_total_h - _view_h(), 0.0))
 	_c = Control.new()
 	_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_c.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -74,6 +90,10 @@ func close() -> void:
 	if not _open:
 		return
 	_open = false
+	# 记阅读位置 (段+滚动, 按攻略哈希分键) —— 下次打开落回原处
+	if not _segs.is_empty():
+		Game.set_setting("mods", "guide_pos_%s" % str(_g.get("hash", "")),
+			{"seg": str(_segs[_cur].get("id", "")), "scroll": _scroll})
 	emit_signal("closed")
 	queue_free()
 
@@ -235,11 +255,19 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode == KEY_ESCAPE:
-			close()
+			if _view_tex != null:   # 放大查看中: 先收图
+				_view_tex = null
+				_c.queue_redraw()
+			else:
+				close()
 			get_viewport().set_input_as_handled()
 			return
-		if Mods.guide_key(e):   # 再按攻略键 = 关
-			close()
+		if Mods.guide_key(e):   # 再按攻略键 = 关 (放大中则先收图)
+			if _view_tex != null:
+				_view_tex = null
+				_c.queue_redraw()
+			else:
+				close()
 			get_viewport().set_input_as_handled()
 			return
 		match e.keycode:
@@ -267,7 +295,9 @@ func _input(e: InputEvent) -> void:
 		var p := Game.ui_point(e.position)
 		var inside := Rect2(X0, Y0, W, H).has_point(p)
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			if not inside:
+			if _view_tex != null or not inside:
+				if _view_tex != null:
+					get_viewport().set_input_as_handled()   # 放大时滚轮不动正文
 				return   # 面板外滚轮 = 不拦截
 			# 滚轮按光标所在列分流: 左目录列翻目录, 其余翻正文
 			if p.x < X0 + TOC_W and p.y > Y0 + TOPBAR and p.y < Y0 + H - BOTBAR:
@@ -276,8 +306,20 @@ func _input(e: InputEvent) -> void:
 				_scroll_body(-120.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 120.0)
 			get_viewport().set_input_as_handled()
 			return
+		if _view_tex != null:
+			_view_tex = null   # 放大查看中: 点任意处收图
+			_c.queue_redraw()
+			get_viewport().set_input_as_handled()
+			return
 		if not inside:
 			return   # 面板外: 当没按 (背景不吃点击, 防误关)
+		# 插图命中 = 弹出放大 (优先于其它按钮; 图不会与按钮重叠)
+		var hit := _img_at(p)
+		if hit != null:
+			_view_tex = hit
+			_c.queue_redraw()
+			get_viewport().set_input_as_handled()
+			return
 		if Rect2(X0 + W - 34, Y0 + 6, 28, 28).has_point(p):   # 右上角 ×
 			close()
 		elif Rect2(X0 + TOC_W + PAD, Y0 + H - BOTBAR + 7, 92, 26).has_point(p):   # [标记此处]
@@ -289,6 +331,21 @@ func _input(e: InputEvent) -> void:
 			if k < _segs.size():
 				_goto(k)
 		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseMotion and _view_tex == null:
+		# 悬停插图 = 高亮 + "点击放大" 提示 (仅命中变化时重绘)
+		var mp := Game.ui_point(e.position)
+		var mh := _img_at(mp)
+		if mh != _hover:
+			_hover = mh
+			_c.queue_redraw()
+
+
+## 命中测试: 屏幕点 p → 插图纹理 (无 = null)。_img_hits 每次 _draw_body 重建
+func _img_at(p: Vector2) -> ImageTexture:
+	for h in _img_hits:
+		if (h.r as Rect2).has_point(p):
+			return h.tex
+	return null
 
 
 func _view_h() -> float:
@@ -353,6 +410,7 @@ func _scroll_body(dy: float) -> void:
 
 func _draw_all() -> void:
 	var ci := _c
+	_img_hits = []   # 本帧重建
 	ci.draw_rect(Rect2(0, 0, 800, 600), Color(0, 0, 0, 0.45))
 	ci.draw_rect(Rect2(X0, Y0, W, H), BG)
 	ci.draw_rect(Rect2(X0, Y0, W, 2), FRAME)
@@ -367,6 +425,29 @@ func _draw_all() -> void:
 	ci.draw_rect(Rect2(X0 + TOC_W + 2, Y0 + H - BOTBAR, W - TOC_W - 4, BOTBAR - 2), BG)
 	ci.draw_rect(Rect2(X0 + TOC_W + 2, Y0 + H - BOTBAR, W - TOC_W - 4, 1), Color(FRAME, 0.4))
 	_draw_botbar(ci)
+	if _view_tex != null:
+		_draw_zoom(ci)
+
+
+## 插图放大层: 全屏压暗 + 原图比例放大到 760×510 框内居中; 点任意处/Esc 收起
+func _draw_zoom(ci: Control) -> void:
+	var t := _view_tex
+	var tw := float(t.get_width())
+	var th := float(t.get_height())
+	var s := minf(760.0 / tw, 510.0 / th)
+	if s > 1.0:
+		s = 1.0   # 小图不放大到糊
+	var w := tw * s
+	var h := th * s
+	var at := Vector2((800 - w) / 2.0, (600 - h) / 2.0 - 8.0)
+	ci.draw_rect(Rect2(0, 0, 800, 600), Color(0, 0, 0, 0.72))
+	var r := Rect2(at, Vector2(w, h))
+	ci.draw_texture_rect(t, r, false)
+	ci.draw_rect(r, FRAME, false, 2.0)
+	var tip := "点击任意处 或 Esc 关闭"
+	var tw2: float = Game.font_body.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	ci.draw_rect(Rect2(400 - tw2 / 2.0 - 10, at.y + h + 8, tw2 + 20, 22), Color(0.1, 0.09, 0.07, 0.9))
+	_text(Game.font_body, tip, Vector2(400 - tw2 / 2.0, at.y + h + 23), 13, TITLE_COL)
 
 
 func _draw_topbar(ci: Control) -> void:
@@ -479,6 +560,11 @@ func _draw_body(ci: Control) -> void:
 						Rect2(ix, vy0, iw, vis),
 						Rect2(0.0, (vy0 - y0) / ih * th, tw, vis / ih * th))
 					ci.draw_rect(Rect2(ix, vy0, iw, vis), Color(FRAME, 0.7), false, 1.0)
+					# 命中区 = 可见部分 (点图 = 放大); 悬停时金框高亮 + 角标提示
+					_img_hits.append({"r": Rect2(ix, vy0, iw, vis), "tex": itex})
+					if itex == _hover:
+						ci.draw_rect(Rect2(ix, vy0, iw, vis), MARK_COL, false, 2.0)
+						_text(Game.font_body, "点击放大", Vector2(ix + iw - 64, vy0 + 16), 12, MARK_COL)
 			"tbl":
 				var yy := y0
 				var cw: float = it.cw
