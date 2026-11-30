@@ -676,6 +676,14 @@ out/podtool info "out/车芸的盘缠.pod"    # 校验：能列出文件就说�
 - `pack` 会读 `mod.json` 的 `id`，把整个文件夹加密、签名。
 - 不在 macOS 上编译时，`make podtool` 里的 `codesign` 那一步可以去掉，直接 `cd tools/podtool && go build -o ../../out/podtool ./cmd/podtool`。
 
+**没装 Go 时**：`tools/pack_pod.py` 是同一格式的纯 Python 实现（AES/RSA 都是标准库实现，运行有 FIPS-197 自检；主密钥同样读 `tools/podtool/pod/masterkey.go`，作者私钥与 podtool 互通），打包后自动做和游戏端 `pod.gd` 同样顺序的自检（验签 → 内容密钥 → HMAC → 解密 → 解包）：
+
+```sh
+python3 tools/pack_pod.py keygen                                        # 生成 ~/.config/czt-pod/author.pem，已有就跳过
+python3 tools/pack_pod.py pack mods/yourname.cheyun-gold out/车芸的盘缠.pod
+python3 tools/pack_pod.py verify out/车芸的盘缠.pod                       # 等价 podtool info
+```
+
 **发布前在游戏里装一遍**：把 `.pod` 放进游戏的 mod 文件夹（标题画面 → 创意工坊 → 打开 mod 文件夹），回工坊点「刷新」→ 选中 → 启用 → 重启游戏，确认能用。
 
 ---
