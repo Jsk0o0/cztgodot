@@ -10,19 +10,30 @@
 
 ## 1. 结论（TL;DR）
 
-补丁器整替 14 个脚本字节码，且**基于旧版 main 编译**——上游新修复只要涉及这 14 个
-脚本，打完补丁就会在运行时被覆盖（源码合码无效，改的是 pck）。两类改动都通过
-"反编译补丁产物 → 改 → 重编译 → 注回"处理，工具链已实测无损（GDRE v2.7.4 原样往返
-字节一致）：
+第三方「懒人补丁包」整替 14 个脚本字节码、且基于旧版 main 编译——上游新修复只要涉及
+这 14 个脚本，打完补丁就在运行时被覆盖。现在有两套处理路线：
 
-1. **便携 Mod 路径**：`tools/make_portable_mods.py` ——
-   `mod_manager` 的 `const ROOT := "user://mods"` 替换为
-   `Portable.path_in("mods", "user://mods")`。Mod 走引擎原生路径 `<程序目录>\userdata\mods`。
-2. **上游修复合入补丁**：`tools/merge_pr_items.py` —— 目前含 PR #15（道具修复，
-   battle/main_menu）与 PR #14（天书转生台，menu_tianshu）的函数级拼接（与补丁作者
-   自有改动均不重叠，逐文件 diff 取证）。上游再出新 PR 时，按同样格式加块即可。
-3. 每次上游补丁更新后的固定流水线：**打官方补丁 → make_portable_mods.py →
-   merge_pr_items.py**，见第 4 节。两个脚本都内置无损自检，不通过即拒绝修改。
+**路线 V（当前主用，推荐）—— vendor 源码级合并：**
+- 补丁作者的全部改动（约 1600 行）已**源码级并入 `vendor/lazy-patch/`**（14 个 .gd，
+  在上游含 PR #14/#15 + 本仓库便携改动的基础上逐函数合入作者特性）。
+- 构建只需 `make win` → `tools/build_vendor_pck.py`：编译 vendor 的 14 个 .gd 整替回 pck。
+- **一步到位，取代**「双击懒人补丁包 + make_portable_mods.py + merge_pr_items.py」三步。
+- 上游更新 = 正常 `git merge`；若新 diff 命中这 14 个文件，用 `tools/apply_author_hunks.py`
+  把上游新改动套到 vendor（失败项列清单人工处理）后重编。
+- 完整性证明：`vendor/lazy-patch/MANIFEST.txt` 记录 14 个文件"编译→反编译"与发行版
+  pck 反编译**语义等价**；运行时 17 项特征断言全过（见第 4 节 V 流程）。
+- 署名与规则见 `vendor/lazy-patch/NOTICE.md`。`godot/scripts/` 保持上游干净，PR 可正常提。
+
+**路线 B（回退，历史方案，工具仍在）—— 字节码手术：**
+若某版补丁作者改动太大不便并进 vendor，可回退到"反编译补丁产物 → 改 → 重编译 → 注回"
+（工具链实测 GDRE v2.7.4 原样往返字节一致）：
+1. 便携 Mod 路径：`tools/make_portable_mods.py` —— `mod_manager` 的
+   `const ROOT := "user://mods"` → `Portable.path_in("mods", "user://mods")`。
+2. 上游修复合入补丁：`tools/merge_pr_items.py` —— PR #15（battle/main_menu）+
+   PR #14（menu_tianshu）函数级拼接。
+3. 流水线：打官方补丁 → make_portable_mods.py → merge_pr_items.py。
+
+> 下面第 2 节背景对两条路线都成立；第 4 节「V 流程」是新主用流程，「B 流程」为字节码回退。
 
 ## 2. 背景与原理
 
@@ -65,6 +76,13 @@ battle 作者加的是物理插值/遮挡物/调试 HUD，main_menu 作者改动
   5 处 battle/main_menu 拼接）。**上游新 PR 若动 2.2 清单内文件，就在这里加块**：
   `git diff origin/main..<PR>` 逐函数抄成 (旧块 → 新块)，锚点必须在补丁反编译文本中唯一。
 - `tools/cmp_pck.py` — 比对两个 pck 的条目差异 = 补丁器实际替换清单（补丁换版本时先用它核对）。
+- **`vendor/lazy-patch/scripts/*.gd`** — 14 个脚本的合并版源码（上游 + PR#14/#15 + 便携 +
+  作者特性）；`NOTICE.md` 署名，`MANIFEST.txt` 等价性记录。
+- **`tools/build_vendor_pck.py`** — 路线 V 构建：编译 vendor 14 个 .gd → `--pck-patch`
+  整替回 pck（一步取代 ②③④）。`--check` 只编译不写回。
+- **`tools/apply_author_hunks.py`** — 把「上游新 diff（旧反编译 vs 新反编译）」自动套到
+  vendor 源码（上下文逐步扩展定位；无法自动套的 hunk 列清单，人工处理）。用于上游更新后维护 vendor。
+- **`tools/unpack_patch.py`** — 从 pck 解包 14 个 .gd 源码快照 + 无损重出闸标注（取证 / 维护辅助）。
 - 工具链：`D:\AI\Work\test\tools-bin\gdre\`（GDRE Tools v2.7.4 / gdsdecomp）。
 
 ### 2.3 为什么无损性重要
@@ -105,6 +123,45 @@ battle 作者加的是物理插值/遮挡物/调试 HUD，main_menu 作者改动
 
 前提：`D:\AI\Work\test\tools-bin\gdre\`（GDRE v2.7.4）与项目 venv 的 `zstandard` 可用。
 （用 `cztgodot\.venv\Scripts\python.exe` 跑，PATH 里裸 python 没有 zstandard。）
+
+### 路线 V —— vendor 源码合并（主用）
+
+```text
+V① 仓库侧先合上游：git fetch origin; git merge origin/main (或 git fetch origin pull/N/head:prN; git merge prN)。
+    若上游新 diff 命中 vendor 的 14 个文件：
+      git show <旧基线>:godot/<f> > _old.gd ; git show <新>:godot/<f> > _new.gd
+      python tools\apply_author_hunks.py _old.gd _new.gd vendor\lazy-patch\<对应路径>
+      （报 FAIL 的 hunk 反编译人工核对后手工并入；全 0 FAIL 才算干净）
+    没命中 14 文件（state/fame/tianshu_prod 等）→ 源码合码即可，vendor 不动。
+
+V② make win 重出 exe+pck（用合并后的分支源码；含 boot/portable/state/tianshu_prod 等原生修复）
+    → czt.exe 拷入 game\；czt.pck 留作 V③ 的输入。回滚点：
+      copy game\czt.pck  game\czt.pck.beforevendor_<日期>   （只保留一份最新的）
+
+V③ 一次注入（取代打补丁器三步）：
+    python tools\build_vendor_pck.py D:\AI\Work\test\tools-bin\gdre game\czt.pck
+    - 先加 --check 只验证 14 个 .gd 全部能编译 + 回读函数在位（不写回）。
+    - 报"回读缺函数"= 该 .gd 语法/结构问题，看编译日志修 vendor 文件。
+
+V④ 内容级验证（从最终 pck 反编译看行，17 项特征断言全过）：
+    PR#14: tianshu_prod 原生 REBIRTH_TIERS/egg_item + menu_tianshu 转生台/蛋数/提示；
+    PR#15: battle 状态位4处 + main_menu 道具修复5处；
+    作者特性: battle physics_interpolation+遮挡剔除 / 宽屏 _R / QUIT_OPTS 三选项+回主菜单 /
+      皮肤 skin_bytes / 自动剧情 auto_story / minimap _restore_center+目标 / vsync+fps 设置 /
+      field_actor PI / dialog 配音同步 vbusy / title 全屏复选框同步；
+    便携: mod_manager ROOT = Portable.path_in。
+
+V⑤ 端到端：同 B⑥（删 APPDATA mods 残留 → 冒烟两次启动 0 SCRIPT ERROR → MODS 从
+    userdata\mods 加载 → 游戏内核对 PR 项）。
+```
+
+维护要点：
+- 上游 PR 命中 14 文件是**唯一**需要动 vendor 的情况；其余一律 git merge + make win 直接生效。
+- `vendor/lazy-patch/MANIFEST.txt` 每次上游大版本更新后重生成一次（脚本见 NOTICE），
+  确认"vendor 编译 vs 参考 pck 反编译"仍语义等价。
+- vendor 内作者改动都带 `[懒人补丁]` 标注，与上游/便携代码可区分。
+
+### 路线 B —— 字节码手术（回退：仅当 vendor 无法及时跟进某版补丁时用）
 
 ```text
 ① 仓库侧先合上游：git fetch origin; git merge origin/main (或对应 PR ref)；

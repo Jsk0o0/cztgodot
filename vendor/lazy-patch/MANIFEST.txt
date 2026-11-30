@@ -1,0 +1,18 @@
+# vendor/lazy-patch MANIFEST  (生成: 2026-11-30)
+# 参考基线 pck: 发行版 czt.pck (官方0.1.33 + 懒人补丁v22 + PR#14/#15 + 便携)
+# vendor编译→反编译 vs 参考gdc反编译 语义一致 = 两者产生等价字节码
+
+game            vendor_gdc=  32797B  semantic_vs_release_pck=EQUIVALENT
+title           vendor_gdc=  42225B  semantic_vs_release_pck=EQUIVALENT
+mod_manager     vendor_gdc=  38735B  semantic_vs_release_pck=EQUIVALENT
+hd_textures     vendor_gdc=   1653B  semantic_vs_release_pck=EQUIVALENT
+fx              vendor_gdc=  18914B  semantic_vs_release_pck=EQUIVALENT
+dialog          vendor_gdc=  20674B  semantic_vs_release_pck=EQUIVALENT
+field           vendor_gdc=  87853B  semantic_vs_release_pck=EQUIVALENT
+field_actor     vendor_gdc=  22800B  semantic_vs_release_pck=EQUIVALENT
+main_menu       vendor_gdc=  36877B  semantic_vs_release_pck=EQUIVALENT
+menu_jizai      vendor_gdc=  15422B  semantic_vs_release_pck=EQUIVALENT
+menu_tianshu    vendor_gdc=  39542B  semantic_vs_release_pck=EQUIVALENT
+minimap         vendor_gdc=  15131B  semantic_vs_release_pck=EQUIVALENT
+battle          vendor_gdc= 133186B  semantic_vs_release_pck=EQUIVALENT
+battle_hud      vendor_gdc=  51692B  semantic_vs_release_pck=EQUIVALENT
