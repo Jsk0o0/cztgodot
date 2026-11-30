@@ -18,9 +18,9 @@
 1. **便携 Mod 路径**：`tools/make_portable_mods.py` ——
    `mod_manager` 的 `const ROOT := "user://mods"` 替换为
    `Portable.path_in("mods", "user://mods")`。Mod 走引擎原生路径 `<程序目录>\userdata\mods`。
-2. **上游修复合入补丁**：`tools/merge_pr_items.py` —— 目前包含 PR #15（道具修复）在
-   `battle` / `field/main_menu` 补丁字节码中的 5 处函数级拼接（与补丁作者自有改动不重叠，
-   已按函数逐一取证）。上游再出新 PR 时，按同样格式在 BATTLE/MAIN_MENU 表里加块即可。
+2. **上游修复合入补丁**：`tools/merge_pr_items.py` —— 目前含 PR #15（道具修复，
+   battle/main_menu）与 PR #14（天书转生台，menu_tianshu）的函数级拼接（与补丁作者
+   自有改动均不重叠，逐文件 diff 取证）。上游再出新 PR 时，按同样格式加块即可。
 3. 每次上游补丁更新后的固定流水线：**打官方补丁 → make_portable_mods.py →
    merge_pr_items.py**，见第 4 节。两个脚本都内置无损自检，不通过即拒绝修改。
 

@@ -1,15 +1,15 @@
-"""把上游 PR #15 (道具修复) 合入「懒人补丁包」整替的 battle / field/main_menu 字节码.
+"""把上游 PR 修复合入「懒人补丁包」整替的字节码 (battle / field/main_menu / field/menu_tianshu).
 
 背景: 补丁器 v22 基于旧版官方源码, 整替 14 个脚本的 .gdc (实测清单: game/title/mod_manager/
 hd_textures/fx/dialog/field/field_actor/main_menu/menu_jizai/menu_tianshu/minimap/battle/
-battle_hud). 上游 PR #15 修的正是 battle/main_menu → 双击懒人补丁会把修复覆盖掉.
-补丁作者在这两个脚本里的自有改动 (物理插值/遮挡物调试/插值开关等) 与 PR #15 修改的函数
-(_party_unit/_finish/_key_items/_item_effect/_draw_equip) 不重叠, 所以按函数级拼接合并:
+battle_hud). 上游 PR 修的若在这些文件里 → 双击懒人补丁会把修复覆盖掉.
+补丁作者在这些脚本里的自有改动与 PR 修改的函数不重叠 (逐个 diff 取证), 所以按函数级拼接合并:
 
-    pck(已含 mod_manager ROOT 注入) 提取补丁版 gdc → 反编译 → 替换 5 处为 PR #15 逻辑
-    → 重编译 → 注回 pck.   无损自检 (原样往返字节一致) 不通过即拒绝修改.
+    pck(已含 mod_manager ROOT 注入) 提取补丁版 gdc → 反编译 → 替换 PR 块
+    → 重编译 → 反编译行级验证 → 注回 pck.   无损自检 (原样往返字节一致) 不通过即拒绝修改.
 
-(补丁作者若已含 PR #15 —— 未来某版补丁基于新 main —— 脚本检测后自动跳过该文件.)
+当前含: PR #15 (道具修复, battle 2 块 + main_menu 5 块)、PR #14 (天书转生台, menu_tianshu 4 块).
+(补丁作者若已含对应 PR —— 未来某版补丁基于新 main —— PR_MARKS 检测后自动跳过该文件.)
 
 用法: merge_pr_items.py <GDRE目录> <czt.pck> [--check]
 依赖同 make_portable_mods.py (GDRE v2.7+, venv 的 zstandard).
@@ -120,16 +120,52 @@ MAIN_MENU = [
     ),
     ("\tvar cur: = State.member_stats(m)\n\tvar nxt: = cur\n", "\tvar nxt: = cur\n"),
 ]
-CHECKS = {   # 合并后从新 gdc 反编译回来, 必须出现的 PR #15 独有行 (行级最可靠:
+# ---- PR #14 (天书转生台) 拼接: menu_tianshu. 锚点=补丁版反编译原文 (decompiler 把 0x81 写成 129,
+# 行尾有", "空格; 作者只改了视图/布局坐标, 与本 PR 4 处 hunk 不重叠 — 已 diff 取证).
+# 头注释行(转生台没做→已做)不进字节码(注释不入 GDSC), 跳过. ----
+MENU_TIANSHU = [
+    # ① TYPES 转生台解锁旗标 129(0x81) → 0 (一直可建; PR#14 放宽说明见源文件)
+    ("\t10: [\"仙术道场\", 9524, 1, 1, 128], 11: [\"转生台\", 9526, 0, 1, 129], \n",
+     "\t10: [\"仙术道场\", 9524, 1, 1, 128], 11: [\"转生台\", 9526, 0, 1, 0],\n"),
+    # ② house_label: 转生台显示蛋数
+    (
+        "\tif t <= 3:\n\t\treturn house_name(h)\n"
+        "\treturn \"%s: %d/%d \" % [house_name(h), _workers(h), int(TYPES[t][2])]\n",
+        "\tif t <= 3:\n\t\treturn house_name(h)\n"
+        "\tif t == 11:\n"
+        "\t\treturn \"%s: 蛋 %d 颗\" % [house_name(h), State.item_count(TianshuProd.egg_item())]\n"
+        "\treturn \"%s: %d/%d \" % [house_name(h), _workers(h), int(TYPES[t][2])]\n",
+    ),
+    # ③ _draw_houses: 转生台无工人, 显示封印之蛋 (锚点用作者的 y=138 版坐标)
+    (
+        "\telse:\n"
+        "\t\t_bold(\"工作人数 %d/%d\" % [_workers(h), int(TYPES[t][2])], Vector2(40, 138), 14, PAL15)\n",
+        "\telif t == 11:\n"
+        "\t\t_bold(\"封印之蛋 %d 颗\" % State.item_count(TianshuProd.egg_item()), Vector2(40, 138), 14, PAL15)\n"
+        "\telse:\n"
+        "\t\t_bold(\"工作人数 %d/%d\" % [_workers(h), int(TYPES[t][2])], Vector2(40, 138), 14, PAL15)\n",
+    ),
+    # ④ 按钮提示: 转生台生产按钮 = 转生
+    (
+        "\t\t\t_hint = {1: \"生产\", 2: \"配置\", 4: \"拆除\", 5: \"修练\", 6: \"法术\"}.get(int(bs[k][2]), \"\")\n",
+        "\t\t\t_hint = \"转生\" if (t == 11 and int(bs[k][2]) == 1) else {1: \"生产\", 2: \"配置\", 4: \"拆除\", 5: \"修练\", 6: \"法术\"}.get(int(bs[k][2]), \"\")\n"
+    ),
+]
+CHECKS = {   # 合并后从新 gdc 反编译回来, 必须出现的 PR 独有行 (行级最可靠:
              # 明文串会被 zstd 前缀复用压缩, 标识符断言不可靠 — 实测 add_status/STATUS_NAMES 均不可见)
     "battle": ["State.status_mask(m)", "u.add_status(int(b), 255)",
                "m.status = u.status & 3068", "mini(int(mem.hp), u.hp_max)"],
     "main_menu": ["int(fx1[5]) if int(fx1[5])", "State.clear_status(m, smask)",
                   "r.get(\"juji_gain\", 0)", "int(cur.hp_max)", "iid in [3903, 3904]"],
+    "menu_tianshu": ["9526, 0, 1, 0]", "TianshuProd.egg_item()", "\"转生\" if (t == 11"],
 }
-PR_MARKS = {  # 补丁版已含 PR #15 的特征 (作者日后基于新 main 重编补丁 → 自动跳过)
+PR_MARKS = {  # 补丁版已含对应 PR 的特征 (作者日后基于新 main 重编补丁 → 自动跳过)
     "battle": "State.status_mask",
     "main_menu": "juji_gain",
+    "menu_tianshu": "TianshuProd.egg_item",
+}
+AUTHOR_MARKS = {  # 作者自有特性, 合并后必须仍在 (防拼接误删)
+    "battle": "physics_interpolation",
 }
 
 
@@ -146,14 +182,21 @@ def apply_blocks(text, blocks, name):
     return text
 
 
+RES = {  # pck 内路径
+    "battle": "res://scripts/battle/battle.gdc",
+    "main_menu": "res://scripts/field/main_menu.gdc",
+    "menu_tianshu": "res://scripts/field/menu_tianshu.gdc",
+}
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "--check"]
     check_only = "--check" in sys.argv[1:]
     if len(args) < 2:
         sys.exit(__doc__)
     mpm.GDRE_DIR, pck = os.path.abspath(args[0]), os.path.abspath(args[1])
-    for name, blocks in (("battle", BATTLE), ("main_menu", MAIN_MENU)):
-        res = f"res://scripts/{'battle/battle' if name == 'battle' else 'field/main_menu'}.gdc"
+    for name, blocks in (("battle", BATTLE), ("main_menu", MAIN_MENU),
+                         ("menu_tianshu", MENU_TIANSHU)):
         orig = mpm.gdc_from_pck_named(pck, name + ".gdc")
         with tempfile.TemporaryDirectory(prefix=f"czt_{name}_") as wd:
             gd = mpm.decompile_named(wd, orig, name)
@@ -162,20 +205,20 @@ def main():
                 sys.exit(f"{name}: 无损自检失败 (往返字节不一致), 拒绝修改")
             print(f"{name}: 无损自检通过 ({len(orig)}B)")
             if PR_MARKS[name] in gd:
-                print(f"{name}: 补丁已含 PR #15, 无需合并")
+                print(f"{name}: 补丁已含对应 PR, 无需合并")
                 continue
             if check_only:
                 continue
             merged = apply_blocks(gd, blocks, name)
             newgdc = mpm.compile_gd(wd, mpm.write_gd_named(wd, merged, name), os.path.join(wd, "fin"))
-            # 验证: 重编译 → 再反编译, 行级确认 PR #15 逻辑进了字节码 (重编译丢代码在这里会被抓住)
+            # 验证: 重编译 → 再反编译, 行级确认 PR 逻辑进了字节码 (重编译丢代码在这里会被抓住)
             back = mpm.decompile_named(os.path.join(wd, "ver"), newgdc, name)
             for mark in CHECKS[name]:
-                assert mark in back, f"{name}: 合并后反编译缺 PR#15 行: {mark}"
-            assert "physics_interpolation" in back or name != "battle", \
-                "battle: 补丁作者自有改动丢失"   # 作者特性 (PI 开关) 必须仍在
-            mpm.inject_named(pck, res, newgdc, name)
-            print(f"{name}: PR #15 已合入并注回 ({len(orig)}→{len(newgdc)}B)")
+                assert mark in back, f"{name}: 合并后反编译缺 PR 行: {mark}"
+            if name in AUTHOR_MARKS:
+                assert AUTHOR_MARKS[name] in back, f"{name}: 补丁作者自有改动丢失"
+            mpm.inject_named(pck, RES[name], newgdc, name)
+            print(f"{name}: PR 已合入并注回 ({len(orig)}→{len(newgdc)}B)")
 
 
 if __name__ == "__main__":
