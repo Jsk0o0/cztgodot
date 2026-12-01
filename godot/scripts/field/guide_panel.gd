@@ -5,9 +5,10 @@ extends CanvasLayer
 ##   段落 p / 列表项 li (圆点缩进) / 小标题 h / 插图 img (按正文宽缩放 + 配图注) / 表格 tbl (首行表头)。
 ## 定位模式 (底栏按钮 / T / 手柄X 切换, 按 pos_key = mod id 存设置; 旧版按攻略哈希存, 读时回退一次):
 ##   自动联动 = 打开跳当前地点章 (guide.json maps); 手动标记 = 「标记此处」可用 (Space / A), 打开跳上次标记。
-## 阅读位置 (结构锚): 关闭或滚动停 0.5s 时记 段+正文块序号+块内偏移 (guide_pos_<mod id>), 重开按「该块顶部+偏移」
-##   落位 —— 攻略内容增删导致重排后仍回到所读内容, 不是旧像素。打开优先级: 地点锚定 > 阅读位置 > 手动标记段。
-##   设置键按 pos_key (mod id) 存 (攻略文件更新哈希变而位置仍可续读); 旧版哈希键缺失时回退读一次。
+## 阅读位置 (结构锚): 实际滚动/换段后关闭或停 0.5s 才保存 (瞄一眼就关不冲位) {段+正文块序号+块内偏移}
+##   (guide_pos_<mod id>), 重开按「该块顶部+偏移」落位 —— 内容更新重排后仍回到所读内容, 不是旧像素。
+##   打开落点 = 定段 (地点锚定 > 阅读位置段 > 标记段) → 定滚动 (同章续读: 落到的段=位置段则恢复滚动,
+##   锚定同段也续; 异章从头)。设置键按 pos_key (mod id) 存 (攻略更新哈希变而位置可续读); 旧哈希键回退读。
 ## 插图: 悬停高亮, 点击弹出全屏放大 (再点任意处 / Esc / 攻略键收起, 不影响面板)。
 ##   看图焦点 (手柄友好): ←/→ (手柄十字键) 在当前可见图片间移动焦点, A/Space 放大焦点图, B/Esc 收起。
 ## 手柄: 攻略键开合 (pad.gd: Guide 键或 LT+R3 → KEY_F20), 十字键上/下换段 · 左/右选图, A(Space) 看图/标记,
@@ -75,27 +76,24 @@ func _ready() -> void:
 	var saved := str(_get_cfg("mode", ""))
 	_auto = saved == "auto" if saved in ["auto", "manual"] else has_maps
 	_cur = maxi(_seg_index(_marked), 0)
-	# 打开落点优先级: 地点锚定 (自动模式且地图命中) > 上次阅读位置 (结构锚) > 手动标记段
-	var anchor := _auto and _locate_map()
+	# 打开落点 = 定段 → 定滚动 (两段独立, 不再由入口短路):
+	#   定段优先级: 地点锚定 (自动模式且地图命中) > 上次阅读位置段 > 手动标记段 > 第 0 段
+	#   定滚动: 最终落到的段 == 阅读位置所在段 → 恢复结构锚滚动 (同章续读, 锚定同段也续);
+	#           不同段 → 章顶 (异章从头)。入口类型不干预滚动。
 	var pos: Variant = _get_cfg("pos", {})
-	var rest: bool = not anchor and pos is Dictionary and pos.has("seg")
-	if rest:
-		var at := _seg_index(str(pos.get("seg", "")))
-		if at >= 0:
-			_cur = at
-		else:
-			rest = false
-	_sync_toc()   # 排版后 _scroll 归零, 再恢复 (无阅读位置时 _cur 仍是开头落的标记段)
-	if rest:
+	var pos_seg := str(pos.get("seg", "")) if pos is Dictionary else ""
+	var anchor := _auto and _locate_map()
+	if not anchor and pos_seg != "" and _seg_index(pos_seg) >= 0:
+		_cur = _seg_index(pos_seg)   # 无地点锚定时落阅读位置段
+	_sync_toc()   # 排版后 _scroll 归零, 再按同章判定恢复
+	if pos_seg != "" and pos_seg == str(_segs[_cur].get("id", "")):
 		if pos.has("block"):
 			# 结构锚: 该块顶部 + 块内偏移 (重排后仍落到所读内容; 越界由 clamp 兜底)
-			var bi := clampi(int(pos.get("block", 0)), 0, maxi(_items.size() - 1, 0))
-			if _items.is_empty():
-				rest = false
-			else:
+			if not _items.is_empty():
+				var bi := clampi(int(pos.get("block", 0)), 0, _items.size() - 1)
 				_scroll = clampf(float(_items[bi].y) + float(pos.get("offset", 0.0)),
 					0.0, maxf(_total_h - _view_h(), 0.0))
-		else:
+		elif pos.has("scroll"):
 			_scroll = clampf(float(pos.get("scroll", 0.0)), 0.0, maxf(_total_h - _view_h(), 0.0))  # 旧格式: 裸像素
 	_c = Control.new()
 	_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -126,7 +124,9 @@ func close() -> void:
 	if not _open:
 		return
 	_open = false
-	_save_pos()   # 关闭必存 (去抖只是兜底, 崩溃/被杀时靠它存过的值)
+	# 只有本次真滚过/换过段才保存 (瞄一眼就关 = 不冲掉已有阅读位置); 与去抖保存共用 _dirty 条件
+	if _dirty:
+		_save_pos()
 	emit_signal("closed")
 	queue_free()
 
