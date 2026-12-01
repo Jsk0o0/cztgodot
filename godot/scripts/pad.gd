@@ -11,6 +11,7 @@ extends Node
 ##   Back / Share = M 小地图, 按下左摇杆 = R 跑走切换, 按下右摇杆 = Tab 镜头回正 (按住 LT 时 = Guide 键, 给攻略 mod 开合用),
 ##   战斗里 X = Q 逃跑 / Y = A 自动, 法阵谜题 X / LB / RB 旋转,
 ##   Guide (Xbox 西瓜键 / PS Home) = mod 攻略面板的 guide.keys 键 (mod_manager guide_key 认 KEY_F20; 没装攻略 mod 时没人认它)
+##   右摇杆上下轴不合成键 (模拟量要保留幅度做变速): 攻略面板经 axis() 直接读, 见 guide_panel.gd
 
 ## 虚拟键: 只有个别画面认, 其他画面当没按
 const X := KEY_F16
@@ -148,3 +149,8 @@ func camera_modifier() -> bool:
 
 func held(code: int) -> bool:
 	return _held.has(code)
+
+
+## 当前轴值 (攻略面板读右摇杆上下做连续滚动; 手柄没推/没连 = 0.0)
+func axis(a: int) -> float:
+	return _axis(a)

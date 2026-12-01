@@ -3,13 +3,16 @@ extends CanvasLayer
 ## 创意工坊 tweaks.json guide: 大地图攻略面板 (原版没有; 字段见 mod_manager.gd 头部 guide 节)
 ## 布局 800×600: 左 200px 章节目录 (↑↓ 选 / 点击, 超长截断), 右侧正文按结构化 blocks 排版:
 ##   段落 p / 列表项 li (圆点缩进) / 小标题 h / 插图 img (按正文宽缩放 + 配图注) / 表格 tbl (首行表头)。
-## 定位模式 (底栏按钮 / T / 手柄X 切换, 按攻略哈希存设置):
+## 定位模式 (底栏按钮 / T / 手柄X 切换, 按 pos_key = mod id 存设置; 旧版按攻略哈希存, 读时回退一次):
 ##   自动联动 = 打开跳当前地点章 (guide.json maps); 手动标记 = 「标记此处」可用 (Space / A), 打开跳上次标记。
-## 阅读位置: 关闭时记 段+滚动 (guide_pos_<哈希>), 再打开落回原段原滚动 (自动模式若换了地图仍以新地点章为准)。
+## 阅读位置 (结构锚): 关闭或滚动停 0.5s 时记 段+正文块序号+块内偏移 (guide_pos_<mod id>), 重开按「该块顶部+偏移」
+##   落位 —— 攻略内容增删导致重排后仍回到所读内容, 不是旧像素。打开优先级: 地点锚定 > 阅读位置 > 手动标记段。
+##   设置键按 pos_key (mod id) 存 (攻略文件更新哈希变而位置仍可续读); 旧版哈希键缺失时回退读一次。
 ## 插图: 悬停高亮, 点击弹出全屏放大 (再点任意处 / Esc / 攻略键收起, 不影响面板)。
 ##   看图焦点 (手柄友好): ←/→ (手柄十字键) 在当前可见图片间移动焦点, A/Space 放大焦点图, B/Esc 收起。
 ## 手柄: 攻略键开合 (pad.gd: Guide 键或 LT+R3 → KEY_F20), 十字键上/下换段 · 左/右选图, A(Space) 看图/标记,
-##   B(Esc) 关闭, LB/RB(F14/F15) 翻页, Y(F13) 跳标记段, X(F16) 切模式。Esc / 再按攻略键 / 点右上关闭。
+##   B(Esc) 关闭, LB/RB(F14/F15) 翻页, Y(F13) 跳标记段, X(F16) 切模式, 右摇杆上下 = 正文连续滚动 (Pad.axis)。
+##   Esc / 再按攻略键 / 点右上关闭。
 ## 打开时 field 置 busy (玩家停走、地图事件暂停), 同主菜单的处理。
 
 signal closed
@@ -30,6 +33,9 @@ const BODY_SIZE := 16
 const H_SIZE := 18        # 小标题
 const TITLE_SIZE := 20
 const IMG_MAX_H := 320.0  # 插图最高 (超了缩小)
+const RS_DEAD := 0.25     # 右摇杆滚动死区 (比走路 STICK 紧: 慢滚微调要用到小幅偏移; 只影响本面板)
+const RS_SPEED := 700.0   # 右摇杆满推滚动速度 (px/s, 偏移线性缩放)
+const POS_SAVE_AFTER := 0.5   # 滚动停止这么久后保存阅读位置 (崩溃/被杀也保住; 关闭时另存一次)
 const BG := Color(0.06, 0.05, 0.04, 0.94)
 const FRAME := Color(0.55, 0.45, 0.28)
 const TITLE_COL := Color(0.95, 0.87, 0.66)
@@ -56,31 +62,41 @@ var _focus_tex: ImageTexture  # 键盘/手柄看图焦点 (十字键←→选图
 var _focus_i := -1            # 焦点在当前段图片列表 (_img_list) 中的下标
 var _c: Control           # 绘制宿主
 var _open := true
+var _dirty := false       # 阅读位置有未保存变化 (滚动后起, 保存后清)
+var _still := 0.0         # 距上次滚动变化的静止秒数 (够 POS_SAVE_AFTER 则保存)
 
 
 func _ready() -> void:
 	layer = 13   # 主菜单 (12) 之上
 	_g = Mods.tweaks.get("guide", {})
 	_segs = _g.get("segments", [])
-	_marked = str(Game.get_setting("mods", "guide_mark_%s" % str(_g.get("hash", "")), ""))
+	_marked = str(_get_cfg("mark", ""))
 	var has_maps: bool = not _g.get("maps", {}).is_empty()
-	var saved := str(Game.get_setting("mods", "guide_mode_%s" % str(_g.get("hash", "")), ""))
+	var saved := str(_get_cfg("mode", ""))
 	_auto = saved == "auto" if saved in ["auto", "manual"] else has_maps
 	_cur = maxi(_seg_index(_marked), 0)
-	# 打开落点优先级: 自动模式=当前地点章; 手动模式=标记段; 都没有 → 上次阅读位置 (段+滚动)
+	# 打开落点优先级: 地点锚定 (自动模式且地图命中) > 上次阅读位置 (结构锚) > 手动标记段
 	var anchor := _auto and _locate_map()
-	var pos: Variant = Game.get_setting("mods", "guide_pos_%s" % str(_g.get("hash", "")), {})
-	var rest: bool = not anchor and not (_marked != "" and _seg_index(_marked) >= 0) \
-		and pos is Dictionary and pos.has("seg")
+	var pos: Variant = _get_cfg("pos", {})
+	var rest: bool = not anchor and pos is Dictionary and pos.has("seg")
 	if rest:
 		var at := _seg_index(str(pos.get("seg", "")))
 		if at >= 0:
 			_cur = at
 		else:
 			rest = false
-	_sync_toc()   # 排版后 _scroll 归零, 再恢复
+	_sync_toc()   # 排版后 _scroll 归零, 再恢复 (无阅读位置时 _cur 仍是开头落的标记段)
 	if rest:
-		_scroll = clampf(float(pos.get("scroll", 0.0)), 0.0, maxf(_total_h - _view_h(), 0.0))
+		if pos.has("block"):
+			# 结构锚: 该块顶部 + 块内偏移 (重排后仍落到所读内容; 越界由 clamp 兜底)
+			var bi := clampi(int(pos.get("block", 0)), 0, maxi(_items.size() - 1, 0))
+			if _items.is_empty():
+				rest = false
+			else:
+				_scroll = clampf(float(_items[bi].y) + float(pos.get("offset", 0.0)),
+					0.0, maxf(_total_h - _view_h(), 0.0))
+		else:
+			_scroll = clampf(float(pos.get("scroll", 0.0)), 0.0, maxf(_total_h - _view_h(), 0.0))  # 旧格式: 裸像素
 	_c = Control.new()
 	_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_c.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -89,16 +105,69 @@ func _ready() -> void:
 	set_process_input(true)
 
 
+## 面板设置 (pos/mark/mode) 存取: 按 pos_key (mod id) 存 —— 同 mod 更新攻略内容后位置仍可按结构锚续读,
+## 换不同攻略 mod 不串位。旧版按攻略文件哈希存过 → pos_key 键未写过时读旧哈希键 (各自首次保存起不再回退)。
+func _cfg_key(kind: String, pk: String) -> String:
+	return "guide_%s_%s" % [kind, pk]
+
+
+func _get_cfg(kind: String, default: Variant) -> Variant:
+	var pk := str(_g.get("pos_key", ""))
+	if pk != "" and Game.has_setting("mods", _cfg_key(kind, pk)):
+		return Game.get_setting("mods", _cfg_key(kind, pk), default)
+	return Game.get_setting("mods", _cfg_key(kind, str(_g.get("hash", ""))), default)
+
+
+func _set_cfg(kind: String, value: Variant) -> void:
+	Game.set_setting("mods", _cfg_key(kind, str(_g.get("pos_key", _g.get("hash", "")))), value)
+
+
 func close() -> void:
 	if not _open:
 		return
 	_open = false
-	# 记阅读位置 (段+滚动, 按攻略哈希分键) —— 下次打开落回原处
-	if not _segs.is_empty():
-		Game.set_setting("mods", "guide_pos_%s" % str(_g.get("hash", "")),
-			{"seg": str(_segs[_cur].get("id", "")), "scroll": _scroll})
+	_save_pos()   # 关闭必存 (去抖只是兜底, 崩溃/被杀时靠它存过的值)
 	emit_signal("closed")
 	queue_free()
+
+
+## 阅读位置 = 结构锚 {段id, 正文块序号, 块内偏移}: 记下此刻视口顶部压在哪一块、进入该块几像素。
+## 存块序号而非总像素: 攻略中间章节增删后本块序号不变 (其前内容不变), 重开仍落所读内容; 越界读回时 clamp。
+func _save_pos() -> void:
+	if _segs.is_empty():
+		return
+	var bi := 0
+	for k in _items.size():
+		if float(_items[k].y) > _scroll:
+			break
+		bi = k
+	var off := 0.0
+	if not _items.is_empty():
+		off = _scroll - float(_items[bi].y)
+	_set_cfg("pos", {"seg": str(_segs[_cur].get("id", "")), "block": bi, "offset": off})
+	_dirty = false
+	_still = 0.0
+
+
+## 右摇杆上下 = 正文连续滚动 (下推往下读, 死区 RS_DEAD 内不动, 偏移线性缩放速度, 顶/底钳止)。
+## 放大层打开时不滚 (与滚轮同规则); 滚动变化起算去抖保存, 停 RS 后落盘。
+func _process(delta: float) -> void:
+	if not _open:
+		return
+	if _view_tex == null:
+		var ry := Pad.axis(JOY_AXIS_RIGHT_Y)
+		if absf(ry) > RS_DEAD:
+			var v := (absf(ry) - RS_DEAD) / (1.0 - RS_DEAD) * signf(ry)
+			var before := _scroll
+			_scroll = clampf(_scroll + v * RS_SPEED * delta, 0.0, maxf(_total_h - _view_h(), 0.0))
+			if _scroll != before:
+				_dirty = true
+				_still = 0.0
+				_c.queue_redraw()
+	if _dirty:
+		_still += delta
+		if _still >= POS_SAVE_AFTER:
+			_save_pos()
 
 
 func _seg_index(id: String) -> int:
@@ -371,6 +440,7 @@ func _view_h() -> float:
 func _goto(k: int) -> void:
 	_cur = clampi(k, 0, _segs.size() - 1)
 	_relayout()
+	_touch_scroll()   # 换段 = 阅读位置变为新段顶部, 同样去抖保存
 	if _cur < _top:
 		_top = _cur
 	elif _cur >= _top + _toc_rows():
@@ -385,7 +455,7 @@ func _toggle_mark() -> void:
 		return   # 自动联动模式下标记关闭 (避免和地图定位互相覆盖)
 	var id := str(_segs[_cur].get("id", ""))
 	_marked = "" if _marked == id else id
-	Game.set_setting("mods", "guide_mark_%s" % str(_g.get("hash", "")), _marked)
+	_set_cfg("mark", _marked)
 	_c.queue_redraw()
 
 
@@ -398,10 +468,10 @@ func _jump_mark() -> void:
 		_goto(at)
 
 
-## 切换定位模式并记住 (按攻略哈希分键): 自动 → 立即按当前地图联动; 手动 → 立即跳上次标记
+## 切换定位模式并记住 (见 _set_cfg 键说明): 自动 → 立即按当前地图联动; 手动 → 立即跳上次标记
 func _set_mode(auto: bool) -> void:
 	_auto = auto
-	Game.set_setting("mods", "guide_mode_%s" % str(_g.get("hash", "")), "auto" if auto else "manual")
+	_set_cfg("mode", "auto" if auto else "manual")
 	if auto:
 		_locate_map()
 	elif _marked != "":
@@ -440,13 +510,21 @@ func _focus_img(d: int) -> void:
 		_scroll = want   # 图顶贴视口顶
 	elif float(it.y) + ih - _scroll > bot_y - top_y:
 		_scroll = clampf(want + ih - (bot_y - top_y), 0.0, maxs)
+	_touch_scroll()
 	_focus_tex = it.get("tex", null)
 	_c.queue_redraw()
 
 
 func _scroll_body(dy: float) -> void:
 	_scroll = clampf(_scroll + dy, 0.0, maxf(_total_h - _view_h(), 0.0))
+	_touch_scroll()
 	_c.queue_redraw()
+
+
+## 滚动位置有变化 → 起去抖计时 (摇杆在 _process 里自己记, 其余入口走这里)
+func _touch_scroll() -> void:
+	_dirty = true
+	_still = 0.0
 
 
 # ---------------- 绘制 ----------------
@@ -650,7 +728,8 @@ func _draw_botbar(ci: Control) -> void:
 	var note := ""
 	if pad_on:
 		help = "A 看图/标记 · X 切模式 · B 关闭" if not _auto else "A 看图 · X 切模式 · B 关闭"
-		note = "十字键 ↑↓换段 ←→选图 LB/RB 翻页 · Y 跳标记" if not _auto else "十字键 ↑↓换段 ←→选图 LB/RB 翻页 · 按地图定位"
+		note = "右摇杆滚正文 · ↑↓换段 ←→选图 LB/RB 翻页 · Y 跳标记" if not _auto \
+			else "右摇杆滚正文 · ↑↓换段 ←→选图 LB/RB 翻页 · 按地图定位"
 	else:
 		help = "Space 标记 · T 切模式 · Esc 关闭" if not _auto else "T 切模式 · Esc 关闭"
 		note = "滚轮翻页 · ↑↓换段 · ←→/点击看图 · 关后记位" if not _auto else "滚轮翻页 · ↑↓换段 · ←→/点击看图 · 关后记位"

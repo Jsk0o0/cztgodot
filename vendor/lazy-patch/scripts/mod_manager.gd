@@ -563,7 +563,8 @@ func _tweak_menu(m: Dictionary, d: Dictionary) -> Variant:
 
 
 ## tweaks.json guide: 大地图攻略面板. {"keys": [...], "file": "guide.json"} → {keys, title, author, segments, hash}
-## segments = [{id, section, text}] 已校验; hash = 攻略文件内容哈希 (面板标记按它存, 换攻略不串位)
+## segments = [{id, section, text}] 已校验; hash = 攻略文件内容哈希; pos_key = mod id (面板的位置/标记/模式
+## 设置按它存: 同 mod 更新攻略内容后位置仍可按结构锚续读, 换不同攻略 mod 不串位; hash 留作旧版键回退)
 func _tweak_guide(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
 	if _tweak_bad(m, "guide", d, ["keys", "file"]):
 		return null
@@ -625,7 +626,7 @@ func _tweak_guide(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
 		out_maps[str(mk)] = seg_id
 	return {"keys": codes, "title": str((g as Dictionary).get("title", "攻略")).left(60),
 		"author": str((g as Dictionary).get("author", "")).left(60), "segments": out_segs,
-		"maps": out_maps, "hash": _sha16(b)}
+		"maps": out_maps, "hash": _sha16(b), "pos_key": str(m.get("id", _sha16(b)))}
 
 
 ## 攻略一段的 blocks → 校验并挂图片字节; 出错 null (已 _reject). 旧版 "text" 纯文本 → 单个段落块

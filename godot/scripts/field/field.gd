@@ -280,6 +280,17 @@ func _ready() -> void:
 				var up := ev.duplicate()
 				up.pressed = false
 				Input.parse_input_event(up))
+		elif a.begins_with("--rstick="):   # 调试: --rstick=秒:数值[:持续秒] 右摇杆上下轴 (默认持续 1 秒; 数值 -1..1, 正=下推)
+			var rs := a.substr(9).split(":")
+			var mv := InputEventJoypadMotion.new()
+			mv.axis = JOY_AXIS_RIGHT_Y
+			mv.axis_value = float(rs[1])
+			get_tree().create_timer(float(rs[0])).timeout.connect(func():
+				Input.parse_input_event(mv))
+			get_tree().create_timer((float(rs[0]) + float(rs[2])) if rs.size() > 2 else float(rs[0]) + 1.0).timeout.connect(func():
+				var zero := mv.duplicate()
+				zero.axis_value = 0.0
+				Input.parse_input_event(zero))
 		elif a.begins_with("--mouse="):   # 调试: --mouse=秒:x:y[:移动秒[:click]] 把鼠标平滑移到界面坐标 (800×600), 可选最后点一下 (录制用)
 			var mv := a.substr(8).split(":")
 			get_tree().create_timer(float(mv[0])).timeout.connect(func(): _dbg_mouse_move(

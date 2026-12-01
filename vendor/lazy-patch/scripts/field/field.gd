@@ -268,6 +268,17 @@ func _ready() -> void:
 				var up := ev.duplicate()
 				up.pressed = false
 				Input.parse_input_event(up))
+		elif a.begins_with("--rstick="):   # 调试: --rstick=秒:数值[:持续秒] 右摇杆上下轴 (默认持续 1 秒; 数值 -1..1, 正=下推)
+			var rs := a.substr(9).split(":")
+			var mv := InputEventJoypadMotion.new()
+			mv.axis = JOY_AXIS_RIGHT_Y
+			mv.axis_value = float(rs[1])
+			get_tree().create_timer(float(rs[0])).timeout.connect(func():
+				Input.parse_input_event(mv))
+			get_tree().create_timer((float(rs[0]) + float(rs[2])) if rs.size() > 2 else float(rs[0]) + 1.0).timeout.connect(func():
+				var zero := mv.duplicate()
+				zero.axis_value = 0.0
+				Input.parse_input_event(zero))
 		elif a.begins_with("--video="):   # 调试: 2 秒后播放一段过场动画 (--video=文件名)
 			get_tree().create_timer(2.0).timeout.connect(func(): play_video(a.substr(8)))
 		elif a.begins_with("--battle-at="):   # 调试: --battle-at=秒:战场 到时开一场战斗 (走正常的战后流程, 测连续战斗计数)
