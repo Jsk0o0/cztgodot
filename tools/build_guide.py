@@ -1,4 +1,4 @@
-"""把《苍之涛》全流程完美攻略.md 转成创意工坊 guide.json (g2-full-guide mod 用)。
+"""把《苍之涛》全流程完美攻略.md 转成创意工坊 guide.json (GuidePanel-KOFmj mod 用)。
 
   .venv/Scripts/python.exe tools/build_guide.py "<攻略.md>" out/guide.json [作者]
 
