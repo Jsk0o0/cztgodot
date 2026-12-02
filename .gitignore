@@ -24,6 +24,9 @@ godot/data/ts_rebirth.json
 /extracted_4k/
 /extracted_hdvideo/
 /extracted_voice/
+/extracted_swd4/
+/extracted_swd4_hd/
+/extracted_swd4_4k/
 /out/
 *.pck
 *.ogv
