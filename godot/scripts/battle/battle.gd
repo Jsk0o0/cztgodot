@@ -1515,6 +1515,8 @@ func _talkmsg_tick(delta: float) -> void:
 	# 0x44d227 (黑龙 0x4725e4): 战斗每帧 (0x44cc2b → 0x44d1d1, 在选项输入之后) 键盘模式下按住左 / 右键就退出键盘模式。
 	# 所以键盘模式时第一下点击本身不算 (选项输入已经跑过), 下一帧起悬停生效, 要再点一次才确认
 	if Game.kb_mode and (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+		if OS.get_cmdline_user_args().has("--trace-kb"):
+			print("KBDIAG clear-btn t=%.3f" % (Time.get_ticks_msec() / 1000.0))
 		Game.kb_mode = false
 
 

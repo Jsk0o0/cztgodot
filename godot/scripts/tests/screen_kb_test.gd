@@ -62,6 +62,7 @@ func _move(p: Vector2) -> void:
 	e.position = Game.ui_warp(p)
 	e.global_position = e.position
 	e.relative = p - from if from != p else Vector2(1, 0)
+	e.set_meta("syn", true)   # 测试注入 (--park-mouse 时 Game 只认带这个标记的移动)
 	Input.parse_input_event(e)
 	await get_tree().process_frame
 	await get_tree().process_frame

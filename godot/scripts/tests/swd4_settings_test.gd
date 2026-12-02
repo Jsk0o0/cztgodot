@@ -42,6 +42,7 @@ func _click(st: Control, p: Vector2) -> void:
 	Input.warp_mouse(wp)
 	var mm := InputEventMouseMotion.new()
 	mm.position = wp
+	mm.set_meta("syn", true)   # 测试注入 (--park-mouse 时 Game 只认带这个标记的移动)
 	Input.parse_input_event(mm)
 	await process_frame
 	for pr in [true, false]:

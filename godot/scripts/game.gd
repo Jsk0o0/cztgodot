@@ -17,6 +17,7 @@ var cancel_residual := false
 ##   清 0: 鼠标位置和上一帧快照不同 (对话框 0x464a05、战斗 0x44d1f2、地图 0x47a547 都每帧比) → 这里收到鼠标移动就清;
 ##         战斗里另外: 按住左 / 右键就清 (0x44d227, 战斗每帧 0x44cc2b → 0x44d1d1, 在选项输入之后跑) → Battle._process
 var kb_mode := false
+var _park_mouse := OS.get_cmdline_user_args().has("--park-mouse")   # 自动测试: 鼠标只认脚本注入的事件 (见 _input)
 
 ## 0x46559d 的读法: 有「已取消」标记时回答当成 −1 (取消), 并清掉标记
 func take_answer(k: int) -> int:
@@ -1248,9 +1249,22 @@ func _exit_tree() -> void:
 	Fx.clear_cache()
 
 
-## 鼠标动了 → 退出键盘模式 (见 kb_mode)。原版每帧比鼠标位置快照, 这里用移动事件 (事件在 _process 之前处理, 同一帧生效, 和原版一样)
+## 鼠标动了 → 退出键盘模式 (见 kb_mode)。原版每帧比鼠标位置快照 (0x464a05 / 0x44d1f2 / 0x47a547 比 [0xa83d08] 和 [0xa83e30]),
+## 位置来自 DirectInput 鼠标的相对位移累加 (0x40e2e4: GetDeviceState 的 lX / lY 加到输入对象 +0x44 / +0x48, 0x40e1b7 取出),
+## 也就是「实体鼠标真的动了」; 这里用相对位移不为 0 的移动事件 (事件在 _process 之前处理, 同一帧生效, 和原版一样)。
+## --park-mouse (自动测试, 鼠标由脚本注入) 时只认测试注入的事件 (带 meta "syn"), 真实鼠标的移动不算:
+## 12-02 整套 test-figtalk-choice 偶发 kbmotion 失败 (Enter 推进对白后键盘模式被清掉), 游戏和测试本身都没有别的移动事件来源,
+## 只剩真实鼠标 —— 后台窗口在 macOS 上会短暂成为 key 窗口 (启动 / 场景载入完, 实测各 60–170 毫秒, 见 _bg_give_back_focus),
+## key 窗口收得到全局的鼠标移动; 窗口在屏幕右下角还露出一条 1 像素。没法在不动真实鼠标的前提下复现, 属推断
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and (e as InputEventMouseMotion).relative != Vector2.ZERO:
+		if _park_mouse and not e.has_meta("syn"):
+			if kb_mode and OS.get_cmdline_user_args().has("--trace-kb"):
+				print("KBDIAG ignore-real t=%.3f rel=%s" % [Time.get_ticks_msec() / 1000.0, (e as InputEventMouseMotion).relative])
+			return
+		if kb_mode and OS.get_cmdline_user_args().has("--trace-kb"):
+			var m := e as InputEventMouseMotion
+			print("KBDIAG clear t=%.3f rel=%s pos=%s syn=%s focus=%s" % [Time.get_ticks_msec() / 1000.0, m.relative, m.position, m.has_meta("syn"), str(get_window().has_focus())])
 		kb_mode = false
 
 
@@ -1273,7 +1287,11 @@ func _bg_give_back_focus() -> void:
 
 func _notification(what: int) -> void:   # 调试: 自动测试时记录非正常退出的来源
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		if OS.get_cmdline_user_args().has("--trace-kb"):
+			print("KBDIAG focus_in t=%.3f" % (Time.get_ticks_msec() / 1000.0))
 		_bg_give_back_focus()
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and OS.get_cmdline_user_args().has("--trace-kb"):
+		print("KBDIAG focus_out t=%.3f" % (Time.get_ticks_msec() / 1000.0))
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		print("AP QUIT via window close request")
 	elif what == NOTIFICATION_CRASH:

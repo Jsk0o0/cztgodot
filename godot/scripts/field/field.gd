@@ -93,6 +93,7 @@ func _dbg_mouse_move(to: Vector2, secs: float, click: bool) -> void:
 		var ev := InputEventMouseMotion.new()
 		ev.position = Game.ui_warp(_dbg_mouse_ui)
 		ev.global_position = ev.position
+		ev.set_meta("syn", true)
 		Input.parse_input_event(ev)
 		await get_tree().process_frame
 	if click:

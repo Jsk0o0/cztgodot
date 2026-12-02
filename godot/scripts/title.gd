@@ -1274,6 +1274,7 @@ func _debug_click(kv: PackedStringArray) -> void:
 	Input.warp_mouse(wp)
 	var mm := InputEventMouseMotion.new()
 	mm.position = wp
+	mm.set_meta("syn", true)   # 测试注入 (--park-mouse 时 Game 只认带这个标记的移动)
 	Input.parse_input_event(mm)
 	await get_tree().process_frame
 	for pressed in [true, false]:
