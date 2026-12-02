@@ -3,7 +3,8 @@ extends RefCounted
 ## 认识度 (原版链表 0x9edbc0, 存在游戏目录 fame.dat, 跨存档共享; 我们存 user://fame.json):
 ##   怪物 id → 进度 (每进一次战斗 +5, 收服 +10, …; 达到 100 记为完全认识), 道具 id (曾经得到过)
 ##   记载页「人」「物」两个页签按这里显示
-const PATH := "user://fame.json"
+static func path() -> String:   # 苍之涛 user://fame.json (沿用), 别的游戏 user://<id>/fame.json
+	return Game.user_path("fame.json")
 static var _data: Dictionary = {}
 static var _loaded := false
 
@@ -12,8 +13,8 @@ static func _load() -> void:
 	if _loaded:
 		return
 	_loaded = true
-	if FileAccess.file_exists(PATH):
-		var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
+	if FileAccess.file_exists(path()):
+		var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(path()))
 		if v is Dictionary:
 			_data = v
 	if not _data.has("monsters"):
@@ -24,7 +25,7 @@ static func _load() -> void:
 
 static func save() -> void:
 	_load()
-	var f := FileAccess.open(PATH, FileAccess.WRITE)
+	var f := FileAccess.open(path(), FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(_data))
 

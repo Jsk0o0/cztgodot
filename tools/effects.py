@@ -47,6 +47,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gameid  # noqa: E402
 from ply import parse  # noqa: E402
 from ply2gltf import export as gltf_export  # noqa: E402
 
@@ -102,7 +103,7 @@ class Game:
     def particle_record(self, pid):
         i = pid - 1
         b = self.eff[0x30D58 + i * 0xF8:0x30D58 + (i + 1) * 0xF8]
-        name = self.eff[0x18 + i * 40:0x18 + i * 40 + 40].split(b'\0')[0].decode('big5', 'replace')
+        name = gameid.text(self.eff[0x18 + i * 40:0x18 + i * 40 + 40].split(b'\0')[0])
         return name, b
 
 
@@ -399,6 +400,7 @@ def main(argv):
                     for _slot, pid, _stop in pm.get('er', []):
                         if pid not in extra_particles:
                             extra_particles.append(pid)
+    gameid.detect(root)
     game = Game(root)
     combos, sk_fps, used = collect_combos(skills)
     fps = fps or sk_fps or 35.0

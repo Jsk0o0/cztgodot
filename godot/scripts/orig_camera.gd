@@ -8,6 +8,7 @@ extends RefCounted
 ##   +0x28 除数), C 距离 (+0x38, +0x30 / +0x34); 模式 1 瞬切, 2 匀速 (够近就到位), 3 每 tick 走剩余量的 1/除数
 ## 角度第 4 参数 (+0x48): 0 走最短路, 1 偏航只增, 2 偏航只减
 ## 投影 (0x41a951): 焦距 = near·k/2 像素 (800×600, near 200), k 默认 10 → 垂直视野 33.4°; 事件 camera_zoom 改 k
+##   黑龙 (SWD4 0x432290): 同公式, 但屏幕 640×480 → 焦距仍 1000 像素, 垂直视野 2·atan(240/1000) = 27.0°
 ## 近裁剪面 = 200 单位 (2 米): 离镜头 2 米内的东西不画 (例: 序章开场站在镜头后的士兵, 长矛不会伸进画面);
 ## 远裁剪面 = 视距 [0x4e4900] (默认 10000, change_map 第 6 个参数设定)
 ## 坐标: 游戏单位 (1 米 = 100), Godot 位置 = origin + 游戏坐标 × 0.01; 原版是左手系, 画面需水平翻转显示
@@ -76,6 +77,15 @@ func set_type(t: int) -> void:
 			cam_type = t
 		_:
 			pass   # 3 无效
+
+
+## 黑龙事件 0x48 camera_eye_pos (0x411858 → 镜头对象 +0xac 眼睛目标): 类型 4 时眼睛按 +0x44 插值方式 (eye_mode) 走过去。
+## 插值 2 的速率 (0x41f120) 未确认, 现在一律瞬切。苍之涛没接这条指令 (只在隐藏地图 13031 用)
+var eye_mode := 1
+
+
+func set_eye(g: Vector3) -> void:
+	eye_w = to_world(g)
 
 
 func set_follow(n: Node3D, off: Vector3) -> void:
@@ -264,7 +274,10 @@ func apply() -> void:
 		ef[0] = eye_w   # 固定机位: 眼睛不动, 只看向注视点
 	else:
 		eye_w = ef[0]
-	cam.fov = rad_to_deg(2.0 * atan(300.0 / (200.0 * zoom_k / 2.0)))
+	# 焦距 = near·k/2 像素, 与分辨率无关 (fx = (w+h)/4·k 乘投影矩阵 m00 = near/((w+h)/2), 宽高约掉);
+	# 黑龙同一函数 (SWD4 0x432290, 由 0x4265b0 调) 传 640×480, 屏幕半高 240 → 同样 k 下垂直视野更窄 (27.0°), 物体大 1.25 倍
+	var hh := 240.0 if str(Game.profile.get("id", "")) == "swd4" else 300.0
+	cam.fov = rad_to_deg(2.0 * atan(hh / (200.0 * zoom_k / 2.0)))
 	cam.near = 2.0
 	cam.far = maxf(view_dist * 0.01, 20.0)
 	if (ef[0] as Vector3).distance_to(ef[1]) > 0.001:

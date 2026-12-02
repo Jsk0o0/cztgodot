@@ -573,7 +573,7 @@ func _run_extract(game: String, dir: String, test: bool) -> void:
 	v.add_child(_button_row([["取消", _cancel_extract]]))
 	_open_panel("提取素材", v)
 	if not test:
-		Game.set_setting("paths", "extracted_dir", dir)   # 先记下位置: 中断后下次启动接着用这个目录
+		Game.set_setting(Game.paths_section(), "extracted_dir", dir)   # 先记下位置: 中断后下次启动接着用这个目录
 	_ex_runner = ExtractRunner.new()
 	add_child(_ex_runner)
 	_ex_runner.step.connect(_on_extract_step)
@@ -1096,7 +1096,7 @@ func _on_game_dir_selected(dir: String) -> void:
 	if err != "":
 		_ask_game_dir(err)
 		return
-	Game.set_setting("paths", "game_dir", dir)
+	Game.set_setting(Game.paths_section(), "game_dir", dir)
 	if not Game.data_ready() and Game.extractor_path() != "":
 		_ask_extract()
 		return
