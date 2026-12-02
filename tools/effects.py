@@ -349,6 +349,7 @@ def collect_combos(skills_path):
     """skills_path: 一个或多个 (逗号分隔) JSON, 收集其中所有 {'t': 'effect'} 步骤"""
     d = [json.load(open(p)) for p in skills_path.split(',')]
     combos, fps, used = set(), None, {}
+    parts = []   # 黑龙 ATK 0x06 / 0x07 / 0x0c 的 {'t': 'particle' / 'particle_attach'} 步骤 (粒子系统号, 苍之涛数据没有)
 
     def walk(o):
         nonlocal fps
@@ -359,13 +360,19 @@ def collect_combos(skills_path):
                 key = (o['id'], o['sub'])
                 combos.add(key)
                 used.setdefault(key, set()).add(o.get('at'))
+            if o.get('t') in ('particle', 'particle_attach') and o['id'] not in parts:
+                parts.append(o['id'])
             for v in o.values():
                 walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
     walk(d)
+    PARTICLE_STEPS[:] = sorted(parts)
     return sorted(combos), fps, used
+
+
+PARTICLE_STEPS = []   # collect_combos 收集到的招式粒子号 (main 并进 extra_particles)
 
 
 def main(argv):
@@ -403,6 +410,9 @@ def main(argv):
     gameid.detect(root)
     game = Game(root)
     combos, sk_fps, used = collect_combos(skills)
+    for pid in PARTICLE_STEPS:   # 黑龙招式粒子 (ATK 0x06 / 0x07); 苍之涛为空, 输出不变
+        if pid not in extra_particles:
+            extra_particles.append(pid)
     fps = fps or sk_fps or 35.0
     os.makedirs(out, exist_ok=True)
 

@@ -106,7 +106,7 @@ func _build_units() -> void:
 	var k := 0
 	for m in ms:
 		units[k] = _party_unit(m, k)
-		units[k].home = Vector3(float(xs[k]), POS_Y, POS_Z)
+		units[k].home = sw_ground(Vector3(float(xs[k]), POS_Y, POS_Z))   # 0x4632ed → 0x4515d0 贴地
 		units[k].actor.set_game_pos(units[k].home, false)
 		k += 1
 	_a6 = 0   # 0x4634c0: 开战时已倒下的我方 (客串之前数)
@@ -200,6 +200,44 @@ func _party_unit(m: int, k: int) -> BattleUnit:
 	return u
 
 
+## 战场贴地 (逆向确认, 黑龙): 放置单位 0x4515d0 / 0x4516c0 / 0x4517b0 和跑动每帧 (0x4548a0 → 0x4549f3、0x455070 → 0x4551df)
+## 都调 0x4686d0(位置, 0, dy, 0, ...): 场景 WLD (0x44cf70 读进 0x94e160, 与地图碰撞同一份数据) 的段 0x10000 三角形里,
+## 取竖直线段 (x, y+dy, z) → (x, 包围盒最小 y, z) 上**最高**的交点 (0x468994 只在更高时替换) 作为新的 y;
+## 一个都没打到 (或在格子外, 0x4687ac / 0x468864) 就不动。放置 dy = 200 (0x451671), 跑动 dy = 100 (0x4549e3)。
+## 以前黑龙单位直接按数据高度放 (我方 80、敌方约 83–85), 场景地面多在 82–107, 脚陷进地里 (用户反馈「脚都在地下」)。
+## 苍之涛不走这里 (苍之涛的 Battle 不贴地, 行为不变)
+var _sw_gnd_min := Vector3.ZERO
+var _sw_gnd: PackedVector3Array = PackedVector3Array()
+var _sw_gnd_scene := ""
+
+
+func sw_ground(p: Vector3, dy := 200.0) -> Vector3:
+	var sc := str(bf.get("scene", ""))
+	if sc != _sw_gnd_scene:
+		_sw_gnd_scene = sc
+		_sw_gnd = PackedVector3Array()
+		var f := FileAccess.open(Game.asset_path("game/collision/bf_%s.bin" % sc), FileAccess.READ)
+		if f:
+			var nt := f.get_32()
+			_sw_gnd_min = Vector3(f.get_float(), f.get_float(), f.get_float())
+			var tri := f.get_buffer(nt * 36).to_float32_array()
+			_sw_gnd.resize(nt * 3)
+			for k in nt * 3:
+				_sw_gnd[k] = Vector3(tri[k * 3], tri[k * 3 + 1], tri[k * 3 + 2]) + _sw_gnd_min
+	if _sw_gnd.is_empty():
+		return p
+	var a := Vector3(p.x, p.y + dy, p.z)
+	var b := Vector3(p.x, _sw_gnd_min.y, p.z)
+	var best: Variant = null
+	for k in range(0, _sw_gnd.size(), 3):
+		var h: Variant = Geometry3D.segment_intersects_triangle(a, b, _sw_gnd[k], _sw_gnd[k + 1], _sw_gnd[k + 2])
+		if h != null and (best == null or (h as Vector3).y > float(best)):
+			best = (h as Vector3).y
+	if best == null:
+		return p
+	return Vector3(p.x, float(best), p.z)
+
+
 ## 敌方 / 客串友军: 数值取 battle.json objs 的 derived (单位建立 0x4505f0), 速度 = 物件 +0xde (objs 的 spd)
 func _enemy_unit(id: int, i: int, p: Vector3, facing: float) -> BattleUnit:
 	var r := obj(id)
@@ -220,6 +258,7 @@ func _enemy_unit(id: int, i: int, p: Vector3, facing: float) -> BattleUnit:
 		"matk": int(dv.get("matk", 0)), "mdef": int(dv.get("mdef", 0)), "mhit": int(dv.get("mhit", 0)),
 		"spd": int(r.get("spd", 0))}
 	u.weapon = r.duplicate()
+	p = sw_ground(p)   # 放置 0x4515d0 / 0x4516c0 都先贴地 (客串 0x4635df、敌方 0x463846、换波 0x46b276、护驾 0x46a893、机关屋 0x47f399)
 	u.sw_sub = int(r.get("sub", 0))
 	u.sw_x4b0 = r.get("x4b0", [0, 0])
 	u.sw_res = r.get("x7db", null)
@@ -271,6 +310,14 @@ func _sw_low(u: BattleUnit) -> bool:
 	return u.party and not u.guest and not u.sw_x1880 and u.hp <= u.hp_max / 3
 
 
+## [0x52992c] 最近一个开始行动的单位序号 (我方 0x4650df / 0x46511a、敌方 0x46562e 在行动条就绪时写; 开战 0x463015 置 −1;
+## 最后一个敌人逃跑使敌方倒下数满 0x465f2b 置 0)。胜利镜头 (0x467367) 对准它
+var _sw_turn_idx := -1
+## 胜利镜头 [0x969c84] (−1 = 还没开始); 每帧推进用的偏航 [0x94dcb0]、注视点 [0x94dca0..a8]、俯仰 / 摆动 [0x94dcac] / [0x94dcb4]
+var _vcam := -1
+var _vcam_f := Vector3.ZERO
+var _vcam_ang := Vector3.ZERO
+var _vcam_acc := 0.0
 var _sw_dy := {}        # 单位 → +0x18ac 濒死阶段 (0 无 / 1 进入 0x2d / 2 循环 0x2e / 3 恢复 0x2f)
 var _sw_alt_cd := {}    # 敌方 → +0x18ad 换站姿倒计数
 var _sw_last_tick := {} # 单位 → 上一帧 pose_tick (判断循环动作播完一轮)
@@ -377,6 +424,11 @@ func _process(delta: float) -> void:
 		_hb = 0.0
 		print("HB acting=%s locked=%s result=%s intro=%d gauges=%s" % [acting, locked, result, _intro_runners,
 			str(units.filter(func(x): return x != null).map(func(x): return [x.name, x.gauge, x.hp]))])
+	if _vcam >= 0:
+		_vcam_acc += delta
+		while _vcam_acc >= TICK4:
+			_vcam_acc -= TICK4
+			_vcam_tick()
 	cam.tick(delta)
 	_idle_tick()
 	_stealth_draw()
@@ -553,6 +605,7 @@ func _limit_excite(u: BattleUnit) -> void:
 func _take_turn(u: BattleUnit) -> void:
 	acting = true
 	active = u
+	_sw_turn_idx = units.find(u)   # [0x52992c] (0x4650df / 0x46511a / 0x46562e)
 	u.actions_taken += 1
 	if viewer:
 		pass
@@ -2264,7 +2317,7 @@ func _summon_guard(k: int, mid: int, g: Dictionary) -> BattleUnit:
 	gu.sp = gu.sp_max
 	gu.base = {"atk": int(g.get("atk", 0)), "def": int(g.get("def", 0)), "hit": int(g.get("spd", 0)), "matk": int(g.get("matk", 0)),
 		"mdef": int(g.get("mdef", 0)), "mhit": int(g.get("mhit", 0)), "spd": int(g.get("de", int(obj(mid).get("spd", 0)) & 0xff))}
-	gu.home = p
+	gu.home = gu.actor.gpos   # 贴地后的位置 (0x46a893 → 0x4515d0 把贴地结果抄进原位 +0x1688)
 	units[idx] = gu
 	for a2 in OS.get_cmdline_user_args():
 		if a2.begins_with("--b4-guardhp="):   # 测试: 召出的护驾生命改成这个值 (方便测阵亡)
@@ -2543,6 +2596,10 @@ func _lead_level() -> int:
 
 # ---------------- 结算 ----------------
 
+## [0x969c14]: 结算 0x4691a0 时目标落空置 1、命中清 0; ATK 0x06 (0x46d4da) 读到 1 就清 0 并跳过这一条粒子; ATK 结束 (0x46e5ce) 清 0
+var sw_c14 := false
+
+
 ## 命中结算 0x4691a0: FormulaSwd4.resolve (0x458d60) 的出参 hp / mp / sp 进各单位的待结算量 (0x457960: 0x232c/0x232d → +0x180c,
 ## 0x2347 → +0x1810, 0x2348 → +0x1812), 再由 0x45baaf 落到单位: 生命 −= hp (正 = 伤害), 灵力 += mp, 体力 += sp, 都封顶上限 (不封底)。
 ## 结果: 0 落空 (0x2346) / 1 命中 / 2 只播受击 (0x457740) / 3 不显示 / 4 显示 hp (0x232c) / 5 无效 (0x233e)
@@ -2598,7 +2655,9 @@ func apply_settle(att: BattleUnit, t: BattleUnit, rec: Dictionary, hit_result: i
 	match res:
 		0:
 			hud.pop(t, "miss")
+			sw_c14 = true    # 0x469368: 落空 → [0x969c14] = 1, 下一条 ATK 0x06 粒子跳过 (AtkRunner._sw_particle)
 		1:
+			sw_c14 = false   # 0x469210: 命中清 0
 			var dmg := int(r.get("hp", 0))
 			if dmg != 0 and not (dmg > 0 and t.dead):
 				_add_pending(t, "hp", dmg)
@@ -2802,6 +2861,8 @@ func _flee(u: BattleUnit) -> void:
 	if u.actor:
 		u.actor.visible = false
 	_message("%s逃跑了" % u.name)
+	if not u.party and alive(false).is_empty():
+		_sw_turn_idx = 0   # 0x465f2b: 逃跑使敌方倒下数满 → [0x52992c] = 0
 
 
 ## 战斗 AI (0x4026e0, 指令表 tools/decompile_ai.py ASM_SWD4)。和苍之涛的差异: 去掉 0x3e8–0x3f2 / 0x7d0–0x7d9; 新增 0x11 对白、
@@ -3029,9 +3090,13 @@ func _finish(r: String) -> void:
 			await hud.game_over(allow_lose)
 		else:
 			await get_tree().create_timer(60.0 * TICK4).timeout
+	elif r == "win":
+		# 0x4672ce: 敌方倒下数满后每帧 [0x529950] −1, 到 0 才开始胜利 (重置成 60); 初值 60 (数据段), FIGTALK 0x96 / 0x97 置 0 → 当帧开始
+		if not _fv:
+			await get_tree().create_timer(60.0 * TICK4).timeout
+		_victory_cam()      # 0x4673c3..0x4677bd
+		_victory_poses()    # 0x4677c2..0x467882 (同一帧), 随后状态 0x64 进胜利面板
 	elif not r.begins_with("switch:"):
-		if r == "win":
-			_victory_poses()
 		await get_tree().create_timer(1.0).timeout
 	if r == "win":
 		end_hide_panel = true
@@ -3073,6 +3138,120 @@ func _victory_poses() -> void:
 			_sw_play(u.actor, pose)
 	if OS.get_cmdline_user_args().has("--trace-events"):
 		print("VICTORY_POSE 0x%x" % pose)
+
+
+## 胜利镜头开始 (0x466f60 → 0x4673c3..0x4677bd, 和胜利姿势同一帧):
+## 选单位: [0x52992c] (最近开始行动的单位) 是护驾 (客串 +0x187c 且 +0x1884 == 0) 就作废 (0x4673a7); 作废 / 本来是 −1 时
+##   循环 rand(a0) 直到抽到「不是客串 (0x4578d0) 且没倒下 (0x404320)」的我方单位 (0x4673c3); 不作废时即使倒下也用它。
+##   ([0x969294] == 0x78 也走随机 —— 全程没有写 0x78 的地方, 等于不会发生)
+## 该单位转向 (0, 180, 0) (0x451a60 写 +0x17d0..+0x17dc)。[0x969274] |= 1 | 0x80000000、[0x969294] = 0x64、[0x969414] = 1
+## 机位 [0x969c84] = a0 < 2 ? rand(2) : rand(3); 机关屋 (0x8000000) 或 FIGTALK 0x36 (0x100000) 时固定 2 (0x4674ba)
+## 旗标 8000 (0x4904d0(0x1f40)) 置位时不动镜头 (每帧推进也不做)。三通道先瞬切 (0x483620 / 0x483680 / 0x4836e0 (1)):
+##   0: 注视 = 单位位置 + (0, 85, 0) (0x514a40), 俯仰 6°、偏航 140°, 距离 1000 (0x4839f0 / 0x4c9ea0 两个距离都设)
+##   1: 注视 = 单位位置 + (0, 40, 0) (0x514a04), 俯仰 6°、偏航 200°, 距离 550; 0x483a10 / 0x483a70 到位后 0x483440(4) 改固定机位
+##      (眼睛冻结), 投影 k [0x529c78] = 20 (平时 10, 0x463064)
+##   2: 注视 (−200, 160, −400), 俯仰 15°、偏航 220°, 距离 850
+## 摆动角 [0x94dcb4] 不改, 沿用当时的值
+func _victory_cam() -> void:
+	var idx := _sw_turn_idx
+	if idx >= 0 and idx < units.size():
+		var cu: BattleUnit = units[idx]
+		if cu == null or (cu.guest and cu.sw_guard_k >= 0):
+			idx = -1
+	else:
+		idx = -1
+	if idx < 0:
+		var tries := 0
+		while tries < 1000:   # 原版无上限 (不会全员客串 / 倒下: 那时已判负)
+			tries += 1
+			var k := randi() % maxi(_a0, 1)
+			var cu: BattleUnit = units[k] if k < units.size() else null
+			if cu == null or cu.guest or cu.dead:
+				continue
+			idx = k
+			break
+	if idx < 0:
+		return
+	var u: BattleUnit = units[idx]
+	if u.actor:
+		u.actor.set_facing(180.0)
+	_vcam = randi() % (2 if _a0 < 2 else 3)
+	if _house or _sw_flag_100000():
+		_vcam = 2
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--victory-cam="):   # 调试 / 录像: 固定机位 0 / 1 / 2
+			_vcam = int(a.substr(14))
+	if OS.get_cmdline_user_args().has("--trace-events"):
+		print("VICTORY_CAM mode=%d unit=%d (%s)" % [_vcam, idx, u.name])
+	if State.test_flag(8000):
+		return
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 1)
+	var p := u.pos()
+	var dist := 0.0
+	match _vcam:
+		0:
+			_vcam_f = p + Vector3(0, 85, 0)
+			_vcam_ang = Vector3(6, 140, cam.angt.z)
+			dist = 1000.0
+		1:
+			_vcam_f = p + Vector3(0, 40, 0)
+			_vcam_ang = Vector3(6, 200, cam.angt.z)
+			dist = 550.0
+		_:
+			_vcam_f = Vector3(-200, 160, -400)
+			_vcam_ang = Vector3(15, 220, cam.angt.z)
+			dist = 850.0
+	cam.set_angles(_vcam_ang.x, _vcam_ang.y, _vcam_ang.z)
+	cam.set_target(_vcam_f)
+	cam.set_distance(dist)
+	cam.snap()
+	if _vcam == 1:
+		cam.set_type(4)
+		cam.zoom_kt = 20.0
+		cam.zoom_k = 20.0
+	_vcam_acc = 0.0
+
+
+## FIGTALK 0x36 置的 [0x969274] & 0x100000 (0x36 未实现, 没有地方置它)
+func _sw_flag_100000() -> bool:
+	return false
+
+
+## 胜利镜头每帧 (0x466f88..0x46728a: [0x969274] & 0x80000000 且 [0x969414] == 1、旗标 8000 未置、& 1 胜利):
+##   0: 注视 / 距离通道匀速 (0x483620 / 0x4836e0 (2)), 注视步长 2、距离步长 15; 偏航 += 0.5 (> 360 → 0), 角度通道仍瞬切 → 绕着转;
+##      距离目标 350 (从 1000 每拍拉近 15)
+##   1: 注视步长 1 (距离步长沿用 [0x94dcc8], 距离不变); 注视点 y 目标改成 200 (固定机位下镜头慢慢抬头)
+##   2: 注视步长 3; 偏航 −= 0.6 (< 0 → 359); 注视点 x 目标改成 200 (横移)
+## 战败的每帧拉远 (& 2: 两个距离各 +50 / +10, 0x46720f) 没做: 我们的镜头只有一个距离
+func _vcam_tick() -> void:
+	if _vcam < 0 or result != "win" or State.test_flag(8000):
+		return
+	cam.set_mode(0, 2)
+	cam.set_mode(2, 2)
+	match _vcam:
+		0:
+			cam.set_speed(0, 2.0)
+			cam.set_speed(2, 15.0)
+			_vcam_ang.y += 0.5
+			if _vcam_ang.y > 360.0:
+				_vcam_ang.y = 0.0
+			cam.set_angles(_vcam_ang.x, _vcam_ang.y, _vcam_ang.z)
+			cam.set_distance(350.0)
+			cam.set_target(_vcam_f)
+		1:
+			cam.set_speed(0, 1.0)
+			_vcam_f.y = 200.0
+			cam.set_target(_vcam_f)
+		_:
+			cam.set_speed(0, 3.0)
+			_vcam_ang.y -= 0.6
+			if _vcam_ang.y < 0.0:
+				_vcam_ang.y = 359.0
+			cam.set_angles(_vcam_ang.x, _vcam_ang.y, _vcam_ang.z)
+			_vcam_f.x = 200.0
+			cam.set_target(_vcam_f)
 
 
 ## 结算掉落 (0x47dac0, 0x4761a6 进 101 时调一次): [0x969274] & 0x10000000 (FIGTALK 0x97) 或我方已逃跑 ([0x969430] == 1) 时整段跳过;

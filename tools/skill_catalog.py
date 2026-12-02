@@ -88,6 +88,7 @@ def steps_of(d, ins, start=0):
     fig = False         # 0x70 set_actor_mode 1: 施术者是云狐时, 之后的指令以车芸本体为执行者 ([0x907964], [0x925b48])
     jumps = []
     actor = None        # 0x8e / 0x8f: 换执行者 ([0x907964]=2, [0x925b48]=槽)
+    sw_fresh = True     # 黑龙 0x06 / 0x07: 上一条粒子之后有没有新的 0x34 偏移 (运行时补跳过时没清的偏移用)
     at_caster = False   # 黑龙 0x4b (0x46ff53): [0x96a618] = 1 → 下一条 0x02 的特效位置取施术者 (0x46cd0f / 0x46ced7), 放完清 0 (0x46d032)
     for p, op, q in ins:
         if p < start:
@@ -129,6 +130,32 @@ def steps_of(d, ins, start=0):
             # 黑龙 0x36 (0x46f187 → 0x45c920): w2 == 1 时 unit+0x18a5 = w4、+0x18a6 = w6, 否则两个都清 0 (绘制端未逆向)
             steps.append({'t': 'afterimage4', 'on': a[0] == 1, 'v': [a[1], a[2]]})
             continue
+        if name in ('sw_particle_at_targets', 'sw_particle_at_caster'):
+            # 黑龙 0x06 / 0x07 (0x46d38b / 0x46d756): 粒子系统 (Effect.dat), 不是 ACT 特效 —— 以前当 effect 导出, 3024 (墨家拳拳影) 被当成
+            # all_item 第 24 号物品卡片, 3000 (普攻命中火花) 找不到。偏移用后清 0 (0x46d725 / 0x46d88b); 0x06 被 [0x969c14] 跳过时不清,
+            # 由运行时接着给下一条 (fresh = 中间有没有新的 0x34)
+            at = 'caster' if name == 'sw_particle_at_caster' else ('field' if single else 'targets')
+            st = {'t': 'particle', 'id': a[0], 'at': at, 'offset': list(offset), 'fresh': sw_fresh}
+            if a[1] or a[2]:
+                st['e6'], st['e8'] = a[1], a[2]
+            steps.append(st)
+            offset = [0, 0, 0]
+            sw_fresh = False
+            continue
+        if name == 'sw_particle_attach_caster':
+            steps.append({'t': 'particle_attach', 'id': a[0], 'slot': a[1]})   # 0x46e074: 挂在施术者挂点 marker(槽+1), 同帧继续
+            continue
+        if name == 'sw_particle_detach_caster':
+            steps.append({'t': 'particle_detach', 'slot': a[0]})   # 0x45c640: 停发射、槽清 0, 本帧结束
+            continue
+        if name == 'sw_particle_keep_y':
+            steps.append({'t': 'particle_keep_y'})   # 0x470062: [0x96a624] = 1, 本帧结束
+            continue
+        if name == 'sw_wait_pose_end':
+            steps.append({'t': 'wait_pose_end'})     # 0x46e2d7: 等施术者当前动作播到结束标记 (+0xd4 位 0)
+            continue
+        if op == 0x0034 and name:
+            sw_fresh = True
         if op == 0x0070:
             fig = bool(a[0])
             continue

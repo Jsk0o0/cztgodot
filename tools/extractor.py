@@ -188,7 +188,7 @@ STEPS = [
 #   scripts / scene_map / levels (运行时不读, 黑龙后面的步骤也不用)、export_records / export_tianshu (苍之涛的记载 / 天书; 黑龙用下面三个 export_swd4_*)
 # 黑龙自己的提取规则版本: 写进 .steps/version / complete 的是 'swd4-<n>' (和苍之涛的整数不会相同, 游戏按 GameProfiles 的 extract_version 判断);
 #   改黑龙的步骤只加这个, 苍之涛的 VERSION 不动 (苍之涛玩家不用重新提取)
-VERSION_SWD4 = 1
+VERSION_SWD4 = 2   # 2 = ATK 0x06 / 0x07 按粒子系统导出 (墨家拳拳影 3024、普攻火花 3000 等), 招式引用的粒子和外观一起导出
 
 
 def _ci(root, *parts):

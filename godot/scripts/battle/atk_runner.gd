@@ -30,6 +30,10 @@ var _fx_hit := {}                # 黑龙 0x4d: "id_sub" → 特效播到 d / e 
 ## 黑龙 +0x186c「本招跑出去过」: 只有 set_state(0x38) 置 1 (0x451b00, ATK 0x0E / 0x32 / 0x51 跑向目标);
 ## 0x39 落地 (0x454dfa) / 0x3a 冲回原位结束 (0x4552ce) / 回待机 0x451db0 (0x451e9a) 清 0。ATK 0x0F 回原位按它分两支 (0x454d50)
 var _sw_moved := false
+## 黑龙 0x50 [0x96a624]: 下一条粒子的 y 用位置 y (不换成身体中点); 0x06 / 0x07 用后清 0
+var _sw_keep_y := false
+## 黑龙 0x06 被 [0x969c14] 跳过时偏移没清 (0x46d4e3 直接 +8): 下一条粒子之前没有新的 0x34 就接着用 (导出时已按「用后清 0」处理, 见 skill_catalog fresh)
+var _sw_carry_off: Variant = null
 ## 黑龙执行器 0x4656b0 按指令号 (+0x1834) 每帧给施术者的底动作, 和 ATK 并行跑 (ATK 0x15 set_pose 写的 +0x1838 非 0 时用它代替):
 ## 2 奇术 / 3 武术 / 9 机关 / 0xd 攻击(5300) / 0x17 双重 → 0x4554e0 动作 0x1a, 4 物品 → 0x20; 1 普攻 → 0x455330 动作 0x19;
 ## 6 绝技 (0x4556f0) 只用 +0x1838, 没有底动作。动作选择只看指令号, 不看招式记录、不分角色。
@@ -301,7 +305,31 @@ func run() -> void:
 				bt.tint_to(st)
 			"chant_release":
 				caster.chant_atk = int(st.atk)
+			"particle":
+				_sw_particle(st)
+				await _wait(TICK)   # 0x06 / 0x07 (含被 [0x969c14] 跳过的那一支) 都是本帧结束
+				pending = maxf(pending - TICK, 0.0)
+			"particle_attach":
+				_sw_particle_attach(int(st.id), int(st.slot))   # 黑龙 0x0c (0x46e074): 同帧继续
+			"particle_detach":
+				_sw_particle_detach(caster, int(st.slot))       # 黑龙 0x0d (0x45c640): 本帧结束
+				await _wait(TICK)
+				pending = maxf(pending - TICK, 0.0)
+			"particle_keep_y":
+				_sw_keep_y = true   # 黑龙 0x50 (0x470062): [0x96a624] = 1, 本帧结束
+				await _wait(TICK)
+				pending = maxf(pending - TICK, 0.0)
+			"wait_pose_end":
+				# 黑龙 0x12 (0x46e2d7 → 0x45c6b0): 等施术者 +0xd4 位 0 = 当前动作播到结束标记 (同 0x0F 回原位那支的判断, _sw_home_in_place)
+				var t3 := _now()
+				var wp: FieldActor = _slots[0].actor if is_instance_valid(_slots[0].actor) else caster.actor
+				while is_instance_valid(wp) and not wp.pose_loop and wp.pose_tick < wp.pose_len - 1:
+					await get_tree().process_frame
+				await _wait(TICK)
+				pending = maxf(pending - (_now() - t3), 0.0)
 	caster = atk_owner
+	if "sw_c14" in bt:
+		bt.sw_c14 = false   # 0x46e5ce: ATK 结束清 [0x969c14]
 	if pending > 0.0:
 		await _wait(pending)
 	# 补结算
@@ -901,6 +929,8 @@ func _move(st: Dictionary) -> void:
 		var np := a.gpos
 		np.x = minf(np.x + step.x, dest.x) if step.x >= 0.0 else maxf(np.x + step.x, dest.x)
 		np.z = minf(np.z + step.z, dest.z) if step.z >= 0.0 else maxf(np.z + step.z, dest.z)
+		if State.is_swd4() and not fig and bt.has_method("sw_ground"):
+			np = bt.sw_ground(np, 100.0)   # 黑龙跑动每帧贴地 (0x4548a0 → 0x4549f3 / 0x455070 → 0x4551df, dy 100)
 		a.set_game_pos(np, false)
 
 
@@ -1004,3 +1034,111 @@ func _spawn_fx(st: Dictionary) -> void:
 			if not fx.has(key):
 				fx[key] = []
 			fx[key].append(node)
+
+
+## 黑龙 ATK 0x06 / 0x07 粒子 (0x46d38b / 0x46d756 → 0x4c9ac0(编号, x, y, z), 粒子系统 Effect.dat; 苍之涛数据不用这两条)
+## 0x06: [0x969c14] == 1 (上一次结算最后一个目标落空, 0x4691a0) → 清 0、整条跳过 (偏移不清, 留给下一条);
+##   ctx+0xc (0x04) → 只放一个, 位置 = (0,0,0) + 偏移; 否则每个目标一个 (跳过已倒下的敌方: +0x183a & 2 且 +0x1878, 0x457870 / 0x404320)。
+## 0x07: 放在施术者。x / z = 单位位置 + 偏移 (世界轴, 不按阵营翻转);
+## y = 0x50 置过 ? 位置 y : 0x451860 身体中点 (位置 y + 包围盒顶 +0x28 × 缩放 +0x80 / 2), 再 + 偏移 y。用后 [0x96a624] 清 0
+func _sw_particle(st: Dictionary) -> void:
+	var off: Array = st.get("offset", [0, 0, 0])
+	if not bool(st.get("fresh", true)) and _sw_carry_off != null:
+		off = _sw_carry_off
+	_sw_carry_off = null
+	var at := str(st.get("at", "targets"))
+	if at != "caster" and "sw_c14" in bt and bt.sw_c14:
+		bt.sw_c14 = false
+		_sw_carry_off = off
+		if OS.get_cmdline_user_args().has("--trace-events"):
+			print("ATK_PARTICLE skip(c14) id=%d" % int(st.id))
+		return
+	var o := Vector3(float(off[0]), float(off[1]), float(off[2]))
+	var places: Array = []
+	match at:
+		"field":
+			places.append(o)
+		"caster":
+			places.append(_sw_particle_base(caster) + o)
+		_:
+			for t in targets:
+				if t == null or (not t.party and t.dead):
+					continue
+				places.append(_sw_particle_base(t) + o)
+	_sw_keep_y = false
+	Fx.load_db()
+	for pl in places:
+		var em: FxEmitter = Fx.spawn_particles(bt.world_node(), int(st.id), bt.to_world(pl), bt.cam3d())
+		if OS.get_cmdline_user_args().has("--trace-events"):
+			print("ATK_PARTICLE id=%d at=%s pos=%s ok=%s" % [int(st.id), at, str(pl.round()), em != null])
+
+
+func _sw_particle_base(u: BattleUnit) -> Vector3:
+	var p := u.pos()
+	if not _sw_keep_y:
+		p.y += _sw_body_top(u) * 0.5   # 0x451860
+	return p
+
+
+## 单位 +0x28 × +0x80: 当前动作包围盒顶 × 动作缩放 (同 0x43193a / bubble 的锚点)
+func _sw_body_top(u: BattleUnit) -> float:
+	var ca := u.actor
+	if ca == null:
+		return 0.0
+	var pm: Dictionary = ca.meta.get("poses", {}).get(str(ca.pose), {})
+	var top := float(pm.bbox[4]) if pm.get("bbox", []).size() >= 6 else 0.0
+	if ca._groups.has(ca._cur_g):
+		top *= (ca._groups[ca._cur_g] as Node3D).transform.basis.get_scale().y
+	return top
+
+
+## 黑龙 0x0c (0x46e074): 粒子建在施术者位置, 挂进施术者槽 slot (+0x1948[slot], 0..15; 原有的先停发射 0x4c5720(0));
+## 之后单位每帧把发射点移到模型挂点 marker(slot+1) (0x4534ea → 0x430e90 / 0x4c56a0)。挂点找不到就留在建立时的位置
+func _sw_particle_attach(pid: int, slot: int) -> void:
+	if slot > 0xf or caster.actor == null or not Fx.load_db():
+		return
+	var p: Dictionary = Fx._db.get("_particles", {}).get(str(pid), {})
+	if p.is_empty():
+		return
+	_sw_particle_detach(caster, slot)
+	var at := Node3D.new()
+	var sk: Skeleton3D = null
+	var bone := -1
+	for n in caster.actor.find_children("*", "Skeleton3D", true, false):
+		var s3 := n as Skeleton3D
+		for bi in s3.get_bone_count():
+			if s3.get_bone_name(bi).begins_with("marker%d_" % (slot + 1)):
+				sk = s3
+				bone = bi
+		if bone >= 0:
+			break
+	if bone >= 0:
+		var ba := BoneAttachment3D.new()
+		ba.bone_idx = bone
+		sk.add_child(ba)
+		at = ba
+	else:
+		at.top_level = true
+		bt.world_node().add_child(at)
+		at.global_position = bt.to_world(caster.pos())
+	var em := FxEmitter.new()
+	em.anchor = at
+	bt.world_node().add_child(em)
+	em.setup(p, Fx._db.get(str(p.get("visual", "")), {}), Fx._dir, bt.cam3d())
+	var slots: Dictionary = caster.get_meta("sw_pslots", {})
+	slots[slot] = [em, at]
+	caster.set_meta("sw_pslots", slots)
+	if OS.get_cmdline_user_args().has("--trace-events"):
+		print("ATK_PARTICLE_ATTACH id=%d slot=%d marker=%s" % [pid, slot, bone >= 0])
+
+
+## 黑龙 0x45c640: 槽里的粒子停发射 (0x4c5720(0): 系统 +0x14 = 0, 已生成的粒子照常飞完), 槽清 0
+func _sw_particle_detach(u: BattleUnit, slot: int) -> void:
+	var slots: Dictionary = u.get_meta("sw_pslots", {})
+	if not slots.has(slot):
+		return
+	var h: Array = slots[slot]
+	if is_instance_valid(h[0]):
+		(h[0] as FxEmitter).emitting = false
+	slots.erase(slot)
+	u.set_meta("sw_pslots", slots)
