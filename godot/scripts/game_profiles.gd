@@ -33,7 +33,7 @@ const LIST := [
 		"original_dirs": ["Act", "Map", "Model", "Music", "Tex", "Video"],
 		"extract_version": "swd4-2",   # 本机提取规则版本, 同 tools/extractor.py 的 'swd4-%d' % VERSION_SWD4 (苍之涛的 Game.EXTRACT_VERSION 不跟着改)
 		"screen": [640, 480],   # 原版分辨率 640×480 (标题 / 存档 / 对白等界面坐标都按它; 0x86 set_camera_fov 视口 640×480)
-		"ready": false,
+		"ready": true,
 		"features": ["npc_ai", "battle", "faces", "tex_swaps", "mods"],   # 已按黑龙逆向: 地图 NPC AI (0x4011a0); 战斗 (BattleSwd4, 0x4505f0 起); 表情 (0x4142f9 / 0x496d13); 换贴图 (0x408c20 / 0x496bb2); mods 创意工坊 (黑龙专用数据见 ModSwd4, user://swd4/mods, 设置节 [mods_swd4])
 		"face_slot": 5,                             # 表情换材质表第 5 格, 不看 ACT (0x496d27; 苍之涛 0x46b39b 按 ACT 选 4 / 5 / 6)
 		"tex_swaps_file": "game/tex_swaps.json",    # MAPS.DAT 第 19 段 (0x406ac7 → [0x52e700]), tools/export_tex_swaps.py 导出到提取目录

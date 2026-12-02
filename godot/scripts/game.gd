@@ -551,7 +551,7 @@ const VERSION := "0.1.33"
 
 ## 发行版本机提取 (方案 A): 程序旁边 extractor/czt_extract(.exe) (tools/extractor.py 打包), 第一次启动时从正版目录提取 (title.gd 引导)
 ## 提取规则版本, 和 tools/extractor.py 的 VERSION 一起改: 不同时 (更新过提取工具) 要重新提取
-const EXTRACT_VERSION := 1
+const EXTRACT_VERSION := 2   # 2: 模型去重修复, 提取程序只重做模型相关步骤 (tools/extractor.py PARTIAL)
 
 
 ## 当前游戏的提取规则版本 (写在 <提取目录>/.steps/complete / version 里): 苍之涛 = EXTRACT_VERSION;

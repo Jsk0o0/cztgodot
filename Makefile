@@ -369,8 +369,8 @@ $(VALIDATOR): $(T)/validate/package.json
 
 # ---------------- Godot ----------------
 
-start: $(UI) $(TEXT) godot-import ## 启动游戏 (缺少的素材会先自动提取); make start HD=1 高清 / HD=0 普通
-	"$(GODOT)" --path godot -- $(HD_ARG)
+start: $(UI) $(TEXT) godot-import ## 启动游戏 (缺少的素材会先自动提取; 带 --wip-games, 启动时列出还没做完的黑龙); make start HD=1 高清 / HD=0 普通
+	"$(GODOT)" --path godot -- --wip-games $(HD_ARG)
 
 godot: start ## 同 make start
 

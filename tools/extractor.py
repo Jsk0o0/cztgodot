@@ -32,7 +32,11 @@ import sys
 import time
 import traceback
 
-VERSION = 1
+VERSION = 2
+# 版本升级时只需重做的步骤: {旧版本: (要重做的步骤, 要清掉的输出)}; 不在表里的旧版本整个重来。
+# 2: ply2gltf 去重改成连骨骼段号一起比 (以前不同段上局部几何相同的部件被当成重复删掉, 256 个 PLY 共 15100 个面),
+#    用到 ply2gltf.export 的步骤 (战斗标记模型 / 游戏数据里的手持物与脸 / 角色模型 / 技能特效) 重做, 其余保留
+PARTIAL = {'1': (['models', 'preview', 'game', 'actors', 'effects'], ['models', 'preview', 'game', 'effects'])}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -582,7 +586,20 @@ def main():
         # 提取目录里是另一部游戏的结果: 不删 (默认目录两部游戏不同: extracted / extracted_swd4, 只有手动指错才会到这里)
         emit('FAIL check 提取目录里已经是另一部游戏的素材，请换一个目录：' + out)
         return 1
-    if old != ver or a.force:
+    if kind != 'swd4' and old in PARTIAL and not a.force:   # 苍之涛旧版本: 只重做受影响的步骤
+        psteps, pdirs = PARTIAL[old]
+        for s in psteps:
+            p = os.path.join(marks, s + '.done')
+            if os.path.exists(p):
+                os.remove(p)
+        if os.path.exists(os.path.join(marks, 'complete')):
+            os.remove(os.path.join(marks, 'complete'))
+        for d in pdirs:
+            p = os.path.join(out, d)
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+        open(vf, 'w').write('%s\n' % ver)
+    elif old != ver or a.force:
         # 提取规则变了: 旧结果整个删掉重做 (有的工具按修改时间跳过已有文件, 只删 .done 不够);
         # 视频 (转一次很慢, 规则很少变) 和音频 (原样复制) 保留, 它们的步骤照样重跑, 已有文件跳过
         for f in glob.glob(os.path.join(marks, '*.done')) + glob.glob(os.path.join(marks, 'complete')):
