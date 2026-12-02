@@ -332,7 +332,11 @@ func _startup_profile() -> String:
 	for a in OS.get_cmdline_args():
 		if a.ends_with(".tscn") and not a.ends_with("splash.tscn"):
 			direct = true
-	if not direct and GameProfiles.selectable().size() > 1:
+		elif a in ["-s", "--script"]:   # -s 跑测试 / 工具脚本 (SceneTree 脚本, 也不经过选择画面)
+			direct = true
+	if direct:   # 测试 / 工具直接开场景: 没写 --game 就是苍之涛, 不跟着「上次选的游戏」(黑龙开放后, 上次选黑龙会让苍之涛的测试跑进黑龙)
+		return GameProfiles.DEFAULT
+	if GameProfiles.selectable().size() > 1:
 		return ""
 	var last := str(_user_cfg().get_value("launcher", "last_game", GameProfiles.DEFAULT))
 	var p := GameProfiles.find(last)
