@@ -1415,6 +1415,7 @@ func _spawn(aid: int, act: int) -> FieldActor:
 	var a := FieldActor.new()
 	_world.add_child(a)
 	a.setup(self, aid, act)
+	a.set_process(false)
 	actors[aid] = a
 	var h: Array = State.actors.get(aid, {}).get("held", [])
 	if h.size() == 3:
@@ -1538,9 +1539,12 @@ func fade(speed: int, col: Color, from: int, to: int) -> void:
 		_fade.color = Color(col.r, col.g, col.b, _fade_a / 255.0)
 
 
-func play_video(file: String) -> void:
+func play_video(file: String, battle_cg := false) -> void:
 	var p := Game.video_path(file)
 	if not FileAccess.file_exists(p) or autoplay or OS.get_cmdline_user_args().has("--no-video"):   # --no-video: 调试跳过影片
+		return
+	# 战斗招式 CG: 已看过的直接跳过 (只跳影片, 不跳人物出招动作); 首次仍完整播放, 回车 / Esc 也可手动跳过
+	if battle_cg and Game.cg_seen(file):
 		return
 	var st := VideoStreamTheora.new()
 	st.file = p
@@ -1566,6 +1570,8 @@ func play_video(file: String) -> void:
 			break
 	layer.queue_free()
 	_video = null
+	if battle_cg:
+		Game.mark_cg_seen(file)   # 看完或手动跳过都记下来, 下次自动跳过
 
 
 func fast_forward() -> bool:
@@ -2369,9 +2375,11 @@ func _process(delta: float) -> void:
 	# 0x478530: 有小地图的地图, 事件中 / 隐藏 / 旗标 45 不画
 	minimap.visible = int(map_info.get("flags", 0)) & Minimap.MAP_HAS_MINIMAP != 0 and not _in_battle \
 		and not (State.test_flag(Minimap.FLAG_EVENT) or State.test_flag(Minimap.FLAG_HIDDEN) or (Minimap.mm("flag_block", true) and State.test_flag(Minimap.FLAG_BLOCK)))
+	var actor_ticks := 0
 	_acc += delta
 	while _acc >= TICK:
 		_acc -= TICK
+		actor_ticks += 1
 		if OS.get_cmdline_user_args().has("--trace-move") and Engine.get_process_frames() % 30 == 0:
 			print("TICK f=%d busy=%s player=%s key=%s pose=%d tick=%.0f len=%d loop=%s" % [Engine.get_process_frames(), busy, player != null, _dbg_key, player.pose if player else -1, player.pose_tick if player else 0, player.pose_len if player else 0, player.pose_loop if player else false])
 		_moved_tick = false
@@ -2390,6 +2398,8 @@ func _process(delta: float) -> void:
 					Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
 					Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
 			_worst_dt = 0.0
+	for a: FieldActor in actors.values():
+		a.process_actor_frame(actor_ticks)
 	cam.tick(delta)
 	_update_fog()
 	_backdrop_follow()
