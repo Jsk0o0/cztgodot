@@ -897,6 +897,11 @@ func _end_turn_cam() -> void:
 	cam.set_distance(float(_saved_cam.get("dt", cam.dt)))
 
 
+## 招式开始前 (黑龙覆盖: 我方下指令后先恢复镜头 0x468d20)
+func _before_atk(_u: BattleUnit) -> void:
+	pass
+
+
 func _restore_cam() -> void:
 	for ch in 3:
 		cam.set_mode(ch, 3)
@@ -3174,8 +3179,9 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	run.steps = steps
 	add_child(run)
 	face(u, 1)
+	_before_atk(u)
 	_end_turn_cam()
-	_saved_cam = {"ft": cam.ft, "angt": cam.angt, "dt": cam.dt, "follow": cam.follow, "off": cam.follow_off}
+	_saved_cam = {"ft": cam.ft, "angt": cam.angt, "dt": cam.dt, "follow": cam.follow, "off": cam.follow_off, "instant": AtkRunner.sw_cam_instant}
 	await run.run()   # 直接等执行函数 (全是镜头指令的演出会同步跑完, 等信号会错过)
 	run.queue_free()
 	if not u.dead:
@@ -4163,9 +4169,12 @@ func cam_op(st: Dictionary, caster: BattleUnit, ts: Array) -> void:
 
 
 ## 镜头指令等到位 (camera_instant_off 时, 原版每条 look / zoom / pos 都等镜头移到位才往下执行); 最多 4 秒
-func cam_wait() -> void:
+## channel ≥ 0 (黑龙): 只等这条指令改的那个通道 —— ATK 0x26 pos / 0x29 对准施术者 → 0x485540 注视点,
+## 0x27 look → 0x4855e0 角度, 0x28 zoom → 0x485660 距离 (0x46e86b / 0x46e969 / 0x46eafc / 0x46ec0c)。
+## 以前三项一起等: 0x2a 跟随目标之后注视点一直在追, look 要等到 4 秒超时, 出招动作早播完了特效才出 (用户反馈 墨家拳)
+func cam_wait(channel := -1) -> void:
 	var t0 := Time.get_ticks_msec()
-	while not cam.arrived() and Time.get_ticks_msec() - t0 < 4000:
+	while not (cam.channel_arrived(channel) if channel >= 0 else cam.arrived()) and Time.get_ticks_msec() - t0 < 4000:
 		await get_tree().process_frame
 
 

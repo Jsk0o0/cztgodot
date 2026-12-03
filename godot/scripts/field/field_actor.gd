@@ -43,6 +43,7 @@ var _alpha_to := 1.0
 var _alpha_step := 0.0
 var _acc := 0.0
 var is_player := false
+var map_actor := false          # 地图角色表里的角色 (Field._spawn); 战斗单位 / 预览模型不是 (见 _act_frozen)
 var expr_act := 0              # 表情 (set_expression 0x78): all_sys ACT 10001+ 与动作 QQ; 0 = 原脸
 var expr_qq := 0
 var _expr_frames: Array = []
@@ -332,6 +333,9 @@ func play(q: int, force_loop := false) -> void:
 		# 立刻套用新动作的第一帧: 否则要等下一帧才更新, 这一帧骨架停在绑定姿势 (reset_bone_poses 之后),
 		# 绑定姿势和动作差很多的模型会闪一下 (例: 雷神 2020 被打 / 回待机时整个往上跳一帧)
 		_ap.seek(0.0, true)
+		_frozen_on = _act_frozen()
+		if _frozen_on:   # 黑龙 ACT 不执行的角色: 换动作时只跑到第一帧 (见 _act_frozen)
+			_ap.pause()
 	_apply_xform()
 
 
@@ -595,6 +599,7 @@ func _path_done_swd4() -> void:
 	if not State.is_swd4():
 		return
 	flags &= ~0x200000
+	flags |= 0x20   # 0x494aff: 路径走完, ACT 交回逻辑循环每 tick 推进
 	if has_meta("path_cam"):   # 路径标志 2 (0xab): 只在路径进行中每帧设注视点 (0x49515e), 走完就不再跟
 		remove_meta("path_cam")
 		if field.cam and field.cam.follow == self:
@@ -687,6 +692,8 @@ func walk_to(p: Vector3, spd: float, pose_q := -1) -> void:
 	path = [p]
 	speed = spd
 	walk_pose = pose_q
+	if State.is_swd4():
+		flags &= ~0x20   # 黑龙路径开始 0x494490 (0x4944dc) 清 0x20; 走动中由移动函数推进 ACT, 走完 0x494aff 再置位
 	if walk_pose >= 0 and pose != walk_pose:
 		play(walk_pose)
 
@@ -775,17 +782,20 @@ func _tick() -> void:
 	_pose_sounds()
 	if _layer_ap:
 		_tick_layer()
-	if not _hold:
-		pose_tick += 1.0 / float(1 + frame_hold)
-	if next_pose >= 0 and not pose_loop and pose_tick >= pose_len:
-		var nq := next_pose   # 黑龙 0x4970b4: 播完 (2O) → 换成 +0x178 记的动作, 并写常驻表
-		next_pose = -1
-		play(nq)
-		State.actor_rec(id).pose = nq
-	if pose_loop and pose_tick >= pose_len:
-		pose_tick = 0.0
-		_pose_wrapped = true
-		_er_pending = not meta.get("poses", {}).get(str(pose), {}).get("er", []).is_empty()   # VO 回到动作开头, ER 再执行一次
+	var frz := _act_frozen()
+	_sync_frozen(frz)
+	if not frz:   # 黑龙: ACT 不执行的角色动作帧不走、不播完换动作、VO 不循环 (见 _act_frozen)
+		if not _hold:
+			pose_tick += 1.0 / float(1 + frame_hold)
+		if next_pose >= 0 and not pose_loop and pose_tick >= pose_len:
+			var nq := next_pose   # 黑龙 0x4970b4: 播完 (2O) → 换成 +0x178 记的动作, 并写常驻表
+			next_pose = -1
+			play(nq)
+			State.actor_rec(id).pose = nq
+		if pose_loop and pose_tick >= pose_len:
+			pose_tick = 0.0
+			_pose_wrapped = true
+			_er_pending = not meta.get("poses", {}).get(str(pose), {}).get("er", []).is_empty()   # VO 回到动作开头, ER 再执行一次
 	_tick_er()
 	if not _xform.is_empty() or act == 51 or (_groups.has(_cur_g) and (_groups[_cur_g] as Node3D).transform != Transform3D.IDENTITY):
 		_apply_xform()
@@ -933,6 +943,40 @@ func _tick_layer() -> void:
 			g.visible = at
 
 
+## 黑龙: 角色标志 (+0x1a4) 没有 0x20 时, 逻辑循环 0x4afae0 不调用 ACT 播放器 0x436d60 (0x4b003d / 0x4b00e3 / 0x4b0189 `test 0x20`),
+## 只在载入地图时执行一次 (0x406ef3 / 0x407387), 换动作 (play_actor_action 0xa8) 才 |= 0x20 再推进。所以 ER 只写一次 → 只建一个发射器。
+## 模型帧 (+0x29e) 只由 ACT 的 AP 写 (0x4373cc, 全 exe 唯一写入点), 所以模型也停在载入那一次执行的第一帧。
+## ACT 另外还会被调用的情况 (这时照常推进): 走路径时由移动函数每 tick 调 (0x4943bb / 0x494416 / 0x49442a / 0x49447e);
+## 平滑转身 (+0x1a4 & 0x40000) 时逻辑循环每 tick 调 (0x4afb8f → 0x4afe7e)。
+## 0x20 置位: set_act 0x14 (0x40b521) / set_pose 0x15 (0x40b780) / 0xa8 (0x40fb49) / 0x2b w≠0 (0x40da93) / 路径走完 (0x494aff);
+## 清位: 路径开始 0x494490 (0x4944dc; 0x1d / 0x1e / 0x1f / 0x89 调用后又各清一次 0x40c431 / 0x40c68e / 0x40d312 / 0x4152c9) /
+## 0x2b w=0 (0x40dade) / 0x7a · 0xffff 只清主角 (0x4144d5 / 0x4172a9 / 0x417640)。常驻表 +0x16 只有 0x2b 会写 → 换图回来又从记录的标志开始。
+## 主角不在这里冻结: 我们的主角标志不是从常驻表来的 (_spawn_player), 由走动 / 站立代码自己播。
+## 只管地图角色 (逻辑循环 0x4afae0 遍历的地图角色表); 战斗单位也用 FieldActor, 由 ATK 驱动, 不冻结。
+## 例: 地上物品 ACT 30 动作 13 / 14 (605 个, 常驻表标志都没有 0x20, 如 12101 的 4032 = 0x6C4): ER (0, 108, 1) 只生成一个
+## 持续发射的「水面閃爍」(帧号停在 0, 停止帧 1 等不到), 原版稳定闪烁; 以前每 tick 新建一个, 几秒就叠成白条。
+## 苍之涛同样有这个判断 (0x47cc98 / 0x47cc9c `test 0x20` → 0x41d1e3), 树下发光点 16002 动作 5 (78 个没有 0x20) 原版也只建一次;
+## 我们苍之涛仍是每 90 tick 重建 (停止帧 89 在动作内, 画面几乎一样), 按要求未改。模型动画是否也该停住未改 (只管 ER)。
+func _act_frozen() -> bool:
+	return map_actor and State.is_swd4() and not (flags & 0x20) and not is_player and path.is_empty() and turn_t < 0.0
+
+
+var _frozen_on := false
+
+
+## 冻结时动画播放器停在当前位置 (载入 / 换动作时 play() 已套用第一帧); 解冻 (0x20 置位、开始走路 / 转身) 从停的位置接着播
+func _sync_frozen(frz: bool) -> void:
+	if frz == _frozen_on:
+		return
+	_frozen_on = frz
+	if _ap == null:
+		return
+	if frz:
+		_ap.pause()
+	elif not _hold and _ap.assigned_animation != "":
+		_ap.play()
+
+
 ## 挂点粒子: 角色画出来时 (不隐藏) 才生成 / 检查停止 (原版只在绘制 0x46b10d 里做)
 func _tick_er() -> void:
 	if hidden or not is_visible_in_tree():
@@ -949,6 +993,8 @@ func _tick_er() -> void:
 		return
 	var aps: Array = pm.get("aps", [])
 	var fr := int(aps[mini(int(pose_tick), aps.size() - 1)]) if aps.size() else int(pose_tick)
+	if _act_frozen():   # ACT 只在载入 / 换动作时跑到第一帧, 当前帧号 (+0x29e = AP) 停在第一个 AP
+		fr = int(aps[0]) if aps.size() else 0
 	for k in _er_ems.keys():
 		var h: Array = _er_ems[k]
 		if not is_instance_valid(h[0]):

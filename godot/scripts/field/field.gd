@@ -236,6 +236,9 @@ func _ready() -> void:
 				var mm := get_node_or_null("MainMenu")
 				if mm and pg != "status":
 					mm._open_page({"item": 0, "equip": 1, "qishu": 2, "jiguan": 3, "tianshu": 4, "jizai": 5, "system": 6}.get(pg, 0))
+					for a7 in _args():
+						if pg == "equip" and a7.begins_with("--menu-slot="):   # 调试: 装备页先选第几栏 (0 武器 1 防具 2 饰品 3 鞋 4/5 法宝)
+							mm._slot = int(a7.substr(12))
 					if pg == "equip" and _args().has("--menu-choose"):
 						mm._key_equip(KEY_ENTER))
 		elif a.begins_with("--press="):   # 调试: --press=键名:秒 (例 space:2) 模拟按键
@@ -1414,6 +1417,7 @@ func _map_actor_glbs(mid: int) -> Array:
 
 func _spawn(aid: int, act: int) -> FieldActor:
 	var a := FieldActor.new()
+	a.map_actor = true
 	_world.add_child(a)
 	a.setup(self, aid, act)
 	a.set_process(false)
@@ -2892,11 +2896,46 @@ func _investigate() -> void:
 
 ## 鼠标点击 NPC: 水平距离 ≤ 350 才对话 (0x47ac47)
 func _click_actor(screen: Vector2) -> void:
-	# 0x47ac47: 左键按下时用当前指到的 NPC (同光标的拾取 0x47a60b), 水平距离 > 350 不理
 	var ui := Game.ui_point(screen)
+	if State.is_swd4():
+		_click_actor_swd4(ui)
+		return
+	# 0x47ac47: 左键按下时用当前指到的 NPC (同光标的拾取 0x47a60b), 水平距离 > 350 不理
 	var a: FieldActor = pick_actor(ui)
 	if a and Vector2(a.gpos.x - player.gpos.x, a.gpos.z - player.gpos.z).length() <= CLICK_DIST:
 		_start_npc_event(a)
+
+
+## 黑龙左键点击 (0x4ad3da → 拾取循环 0x4ad468–0x4ad7f5, SWD4.exe): 点击时**重新拾取**一遍, 不用光标悬停的结果。
+## 和悬停 (0x4acc4f) 不同: 不看旗标 8010、**不跳过标志 0x200** —— 地上物品 (ACT 30 动作 13 / 14, 标志 0x6c4) 带 0x200,
+## 光标指上去不变手, 但点下去能拾取。条件: 编号非 0 且 < 0xff00、不隐藏 (0x1)、标志含 0x6c00、命中 0x41f180 (同悬停的包围盒投影);
+## 命中后跳过主角、事件为 0 的; 比当前最近的更近才算 (0x4ad6f1); 带 0x4000000 的只挡住后面的、自己不当目标 (0x4ad717);
+## 每换一次最近者重算水平距离 (0x4ad734–0x4ad7ee, 两个坐标先取整), > 350 ([0x51694c]) → 这次点击什么都不做 (0x4ad807)。
+## 目标标志 0x400 / 0x800 → 直接开始事件 (0x409d50); 否则带 0x40000 不理 (0x4ada73), 不带则对话
+func _click_actor_swd4(ui: Vector2) -> void:
+	var tgt: FieldActor = null
+	var best := INF
+	var far := false
+	for a in actors.values():
+		var fa := a as FieldActor
+		if fa.id == 0 or fa.id >= 0xff00 or fa.hidden or fa.flags & 0x1 or not (fa.flags & 0x6c00):
+			continue
+		var r := _pick_rect(fa)
+		if r.is_empty() or ui.x < r[0].x or ui.x > r[1].x or ui.y < r[0].y or ui.y > r[1].y:
+			continue
+		if fa == player or fa.event_id <= 0 or float(r[2]) >= best:
+			continue
+		best = r[2]
+		if not (fa.flags & 0x4000000):
+			tgt = fa
+		var dx := int(player.gpos.x) - int(fa.gpos.x)
+		var dz := int(player.gpos.z) - int(fa.gpos.z)
+		far = Vector2(dx, dz).length() > CLICK_DIST
+	if tgt == null or far:
+		return
+	if not (tgt.flags & 0xc00) and tgt.flags & 0x40000:
+		return
+	_start_npc_event(tgt)
 
 
 ## 鼠标指到的 NPC (0x47a60b 循环 + 0x41047c): 角色当前动作的包围盒 XB (乘缩放、按朝向旋转、放在角色位置) 的 8 个角投影到屏幕,
@@ -2911,34 +2950,42 @@ func pick_actor(m: Vector2) -> FieldActor:
 			continue
 		if not State.test_flag(8010) and (fa.hidden or fa.flags & 0x200):
 			continue
-		var pm: Dictionary = fa.meta.get("poses", {}).get(str(fa.pose), {})
-		var bb: Array = pm.get("bbox", [])
-		if bb.size() < 6:
+		var r := _pick_rect(fa)
+		if r.is_empty():
 			continue
-		var lo := Vector2(INF, INF)
-		var hi := Vector2(-INF, -INF)
-		var depth := INF
-		for k in 8:
-			var c := Vector3(bb[3] if k & 1 else bb[0], bb[4] if k & 2 else bb[1], bb[5] if k & 4 else bb[2]) * 0.01
-			var w: Vector3 = fa.global_transform * c
-			if _cam3d.is_position_behind(w):
-				depth = -1.0
-				break
-			var sp := screen_pos(w)
-			lo = lo.min(sp)
-			hi = hi.max(sp)
-			depth = minf(depth, _cam3d.global_position.distance_to(w))
-		if depth < 0.0:
-			continue
-		var ctr := (lo + hi) * 0.5
-		if ctr.x <= 0 or ctr.x >= 800 or ctr.y <= 0 or ctr.y >= 600:
-			continue
+		var lo: Vector2 = r[0]
+		var hi: Vector2 = r[1]
 		if m.x < lo.x or m.x > hi.x or m.y < lo.y or m.y > hi.y:
 			continue
-		if depth < best_d:
-			best_d = depth
+		if r[2] < best_d:
+			best_d = r[2]
 			best = fa
 	return best
+
+
+## 拾取用的屏幕矩形 (0x41047c / 黑龙 0x41f180): 当前动作包围盒 8 个角投影的外接矩形 [lo, hi, 最近深度];
+## 有角在镜头后面、或矩形中心不在画面里 → 空
+func _pick_rect(fa: FieldActor) -> Array:
+	var pm: Dictionary = fa.meta.get("poses", {}).get(str(fa.pose), {})
+	var bb: Array = pm.get("bbox", [])
+	if bb.size() < 6:
+		return []
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	var depth := INF
+	for k in 8:
+		var c := Vector3(bb[3] if k & 1 else bb[0], bb[4] if k & 2 else bb[1], bb[5] if k & 4 else bb[2]) * 0.01
+		var w: Vector3 = fa.global_transform * c
+		if _cam3d.is_position_behind(w):
+			return []
+		var sp := screen_pos(w)
+		lo = lo.min(sp)
+		hi = hi.max(sp)
+		depth = minf(depth, _cam3d.global_position.distance_to(w))
+	var ctr := (lo + hi) * 0.5
+	if ctr.x <= 0 or ctr.x >= 800 or ctr.y <= 0 or ctr.y >= 600:
+		return []
+	return [lo, hi, depth]
 
 
 ## 光标 (地图更新 0x47a3f6 里写 [0xa83db2]): 每个逻辑帧
@@ -3140,6 +3187,18 @@ func _debug_args() -> void:
 			var tsk: Node = load("res://scripts/tests/screen_kb_test.gd").new()
 			tsk.field = self
 			add_child(tsk)
+	if _args().has("--act-frozen-test"):   # 黑龙不带 0x20 的地图角色 ACT 冻结 (scripts/tests/act_frozen_test.gd)
+		var taf: Node = load("res://scripts/tests/act_frozen_test.gd").new()
+		taf.set("field", self)
+		add_child(taf)
+	if _args().has("--ground-item-test"):   # 黑龙地上物品拾取 (scripts/tests/ground_item_test.gd)
+		var tgi: Node = load("res://scripts/tests/ground_item_test.gd").new()
+		tgi.set("field", self)
+		add_child(tgi)
+	if _args().has("--equip-preview-test"):   # 装备页换装备预览 (scripts/tests/equip_preview_test.gd)
+		var tep: Node = load("res://scripts/tests/equip_preview_test.gd").new()
+		tep.set("field", self)
+		add_child(tep)
 	if _args().has("--item-use-test"):   # 地图菜单使用道具 (scripts/tests/item_use_test.gd)
 		var tiu: Node = load("res://scripts/tests/item_use_test.gd").new()
 		tiu.field = self

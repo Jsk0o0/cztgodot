@@ -610,7 +610,9 @@ func _take_turn(u: BattleUnit) -> void:
 	if viewer:
 		pass
 	elif u.party and not u.guest:
+		_sw_turn_snapshot()
 		await _player_turn4(u)
+		_sw_turn_restore = false
 	elif u.guest:
 		if u.sw_guard_k >= 0 and u.actor:   # 护驾: 0x45bec0 选招时淡入 (步 20), 0x451db0 回待机淡出 (步 10)
 			u.actor.fade_alpha(0, 255, 20)
@@ -627,9 +629,55 @@ func _take_turn(u: BattleUnit) -> void:
 	if _cur_target and not _cur_target.dead and is_instance_valid(_cur_target.actor):
 		turn_unit(_cur_target, 180.0 if _cur_target.party else 0.0)
 	_cur_target = null
+	_sw_cam_restore()   # 行动结束 0x464c30 → 0x464d9d: 恢复镜头
 	_check_end()
 	active = null
 	acting = false
+
+
+## ---- 镜头恢复 0x468d20 (逆向确认) ----
+## 旗标 8000 时什么都不做。否则: 状态块 0x94dc78 (32 dword, 含镜头指令目标 0x94dca0.. 和「不等到位」[0x94dc7c]) 从快照 0x94d828 抄回,
+## 镜头对象 0x94dfb8 从快照 0x94de10 抄回; 三个通道模式都置 1 (瞬切, 0x483620 / 0x483680 / 0x4836e0);
+## 角度步长 5000 × 0.001 = 5、除数 5 (0x483780 / 0x4838f0), 距离步长 200、除数 20 (0x4837d0 / 0x483930);
+## 再按块里的注视点 / 角度 / 距离重新设目标 (0x483970 / 0x4839b0 / 0x4839f0 + 0x4c9ea0) → 下一拍直接到位。
+## 快照: 招式开始 0x46c8b0 (0x46c8f9 / 0x46c90a) 存一次, 我方回合开始 0x4654dd–0x4654fd 存一次 (随后 0x468ea0 摆回合镜头)。
+## 调用: ATK 0x3e (0x46fa84)、行动结束 0x464d9d、我方下指令后开招式前 (0x474250 里 0x474b0e 等 8 处)。
+## 以前没做: 开场演出把三个通道留在模式 2 (距离步长 7), 墨家拳 (ATK 101 只改角度通道) 的 zoom 1500→800 每次要等约 1.3 秒,
+## 出拳动作 61 播完才放拳影 (用户反馈)。招式末尾的 restore 以前按苍之涛做成缓动 (模式 3、除数 6), 原版黑龙是瞬切
+var _sw_turn_restore := false
+
+
+func _sw_turn_snapshot() -> void:
+	_saved_cam = {"ft": cam.ft, "angt": cam.angt, "dt": cam.dt, "follow": cam.follow, "off": cam.follow_off, "instant": AtkRunner.sw_cam_instant}
+	_sw_turn_restore = true
+
+
+func _before_atk(u: BattleUnit) -> void:
+	if _sw_turn_restore and u == active:
+		_sw_turn_restore = false
+		_sw_cam_restore()
+
+
+func _restore_cam() -> void:
+	_sw_cam_restore()
+
+
+func _sw_cam_restore() -> void:
+	if State.test_flag(8000) or _saved_cam.is_empty():
+		return
+	cam.follow = _saved_cam.get("follow")
+	cam.follow_off = _saved_cam.get("off", Vector3.ZERO)
+	for ch in 3:
+		cam.set_mode(ch, 1)
+	cam.sp[1] = 5.0
+	cam.div[1] = 5.0
+	cam.sp[2] = 200.0
+	cam.div[2] = 20.0
+	cam.set_target(_saved_cam.get("ft", cam.ft))
+	var ag: Vector3 = _saved_cam.get("angt", cam.angt)
+	cam.set_angles(ag.x, ag.y, ag.z)
+	cam.set_distance(float(_saved_cam.get("dt", cam.dt)))
+	AtkRunner.sw_cam_instant = bool(_saved_cam.get("instant", AtkRunner.sw_cam_instant))
 
 
 # ---------------- 我方 ----------------

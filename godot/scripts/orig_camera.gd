@@ -155,6 +155,21 @@ func arrived() -> bool:
 	return (f - ft).length() < 1.0 and _ang_delta(ang, angt, 0).length() < 1.0 and absf(d - dt) < 1.0
 
 
+## 黑龙: 剧情 0x44–0x46 / 战斗 ATK 0x26–0x29 等待时每帧只查本指令改的那个通道 (剧情 wait_camera 0x96 才查三个):
+##   0 注视点 0x411184 → 0x485540: 三个轴 int(|当前 − 目标| × 100) < 100;
+##   1 角度 0x4112b2 → 0x4855e0: 三个角取整后都相等 (取整前是否回绕到 0–360 未确认, 这里沿用 _ang_delta 的最短差 < 1);
+##   2 距离 0x411477 → 0x485660: |int(当前) − int(目标)| ≤ 1.0 (常量 0x5132f0)
+func channel_arrived(channel: int) -> bool:
+	match channel:
+		0:
+			var df: Vector3 = (f - ft).abs()
+			return df.x < 1.0 and df.y < 1.0 and df.z < 1.0
+		1:
+			return _ang_delta(ang, angt, 0).length() < 1.0
+		_:
+			return absi(int(d) - int(dt)) <= 1
+
+
 static func _ang_delta(cur: Vector3, tgt: Vector3, direction: int) -> Vector3:
 	var r := Vector3.ZERO
 	for i in 3:

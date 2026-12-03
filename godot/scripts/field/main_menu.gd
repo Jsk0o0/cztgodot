@@ -1153,23 +1153,15 @@ func _draw_equip() -> void:
 	_text("%d" % int(d.exp), p + Vector2(175, 220), 12)
 	_draw_artifact_exp(m, p)
 	var cur := State.member_stats(m)
-	var nxt := cur
 	var eq := _equip_of(m)
-	if _choose:
-		var c: Array = _candidates(m, _slot)
-		var old := int(eq[_slot])
-		eq[_slot] = int(c[_csel])
-		nxt = State.member_stats(m)
-		eq[_slot] = old
 	var stats := [["攻击:", "atk", 35, 310], ["防御:", "def", 35, 332], ["速度:", "spd", 35, 354],
 		["仙攻:", "matk", 160, 310], ["仙防:", "mdef", 160, 332]]
 	for st in stats:
 		var at := p + Vector2(float(st[2]), float(st[3]))
 		_text(str(st[0]), at, 14, DARK_COL)
 		_text("      %-4d" % int(cur[st[1]]), at + Vector2(0, 1), 14)
-		if _choose and int(nxt[st[1]]) != int(cur[st[1]]):
-			var up: bool = int(nxt[st[1]]) > int(cur[st[1]])
-			_text("→%d" % int(nxt[st[1]]), at + Vector2(84, 1), 14, Color8(40, 120, 40) if up else GREY_COL)
+	if _choose:
+		_draw_equip_preview(m, p)
 	# 装备栏
 	var s2 := Vector2(lerpf(640, 360, _slide(0)), 70)
 	_img(EQUIP_UI % 3, s2)
@@ -1204,6 +1196,48 @@ func _draw_equip() -> void:
 
 
 const EQ_ROWS := 6
+const PREVIEW_STATS := ["atk", "def", "spd", "matk", "mdef"]
+const PREVIEW_UP := Color8(44, 141, 245)    # 调色板 17 [0xa84c82] (静态表 0x4e4818 第 17 项, 0x473968 转 RGB565)
+const PREVIEW_DOWN := Color8(229, 69, 16)   # 调色板 16 [0xa84c80]
+
+
+## 换装备预览 (0x48202d, 只在可换装备清单 [0xc70dc0] = 2 时由 0x48092c 调用, 不分栏位): 候选和这一栏现有装备编号相同 (记录 +0x60) 整个不画;
+## 否则 新值 = 队员现值 − 现有装备 + 候选 (攻 / 防 / 速 / 仙攻 / 仙防 五项), 返回有变化的项 {键: [现值, 新值]}
+func _equip_preview(m: int, slot: int, id: int) -> Dictionary:
+	var eq := _equip_of(m)
+	var old := int(eq[slot])
+	if old == id:
+		return {}
+	var cur := State.member_stats(m)
+	eq[slot] = id
+	var nxt := State.member_stats(m)
+	eq[slot] = old
+	var out := {}
+	for k in PREVIEW_STATS:
+		if int(nxt[k]) != int(cur[k]):
+			out[k] = [int(cur[k]), int(nxt[k])]
+	return out
+
+
+## 画法 (0x48202d(队员, 面板 x + 0x5f, 面板 y + 0x136)): 攻 / 防 / 速 在 (x, y + 22k), 仙攻 / 仙防 在 (x + 0x7d, y + 22k);
+## 升: 色 17、箭头 ACT 9068 动作 0; 降: 色 16、动作 1。字「  %4d」(新值) 同色画在 (x+4, y+1) 和 (x+5, y+1), 箭头 0x46ab27 画在 (x−4, y−9)
+func _draw_equip_preview(m: int, p: Vector2) -> void:
+	var c: Array = _candidates(m, _slot)
+	if _csel >= c.size():
+		return
+	var pv := _equip_preview(m, _slot, int(c[_csel]))
+	var o := p + Vector2(0x5f, 0x136)
+	for i in PREVIEW_STATS.size():
+		var k: String = PREVIEW_STATS[i]
+		if not pv.has(k):
+			continue
+		var at := o + (Vector2(0, 22 * i) if i < 3 else Vector2(0x7d, 22 * (i - 3)))
+		var up: bool = int(pv[k][1]) > int(pv[k][0])
+		var col := PREVIEW_UP if up else PREVIEW_DOWN
+		var s := "  %4d" % int(pv[k][1])
+		_text(s, at + Vector2(4, 1), 14, col, Color(0, 0, 0, 0))
+		_text(s, at + Vector2(5, 1), 14, col, Color(0, 0, 0, 0))
+		UiAct.draw(_c, 9068, 0 if up else 1, 0, at + Vector2(-4, -9))
 
 
 ## 法宝修练 (画在立绘面板上): 装备栏光标在法宝栏 (第 5 / 6 栏) 且装着可修练法宝 (0x480c72), 或换装备时选中的是法宝 (0x4811a7);

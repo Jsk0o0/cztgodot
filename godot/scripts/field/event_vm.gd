@@ -84,25 +84,9 @@ func _cam_wait(channel := -1) -> void:
 			await field.get_tree().process_frame
 		return
 	if channel >= 0 and State.is_swd4():
-		await _wait_until(func(): return _cam_channel_arrived(channel), 15.0)
+		await _wait_until(func(): return field.cam.channel_arrived(channel), 15.0)
 		return
 	await _wait_until(func(): return field.cam.arrived(), 15.0)
-
-
-## 黑龙: 0x44–0x46 等待模式下每帧只查本通道 (wait_camera 0x96 才查三个):
-##   0 注视点 0x411184 → 0x485540: 三个轴 int(|当前 − 目标| × 100) < 100;
-##   1 角度 0x4112b2 → 0x4855e0: 三个角取整后都相等 (取整前是否回绕到 0–360 未确认, 这里沿用 _ang_delta 的最短差 < 1);
-##   2 距离 0x411477 → 0x485660: |int(当前) − int(目标)| ≤ 1.0 (常量 0x5132f0)
-func _cam_channel_arrived(channel: int) -> bool:
-	var c: OrigCamera = field.cam
-	match channel:
-		0:
-			var df: Vector3 = (c.f - c.ft).abs()
-			return df.x < 1.0 and df.y < 1.0 and df.z < 1.0
-		1:
-			return OrigCamera._ang_delta(c.ang, c.angt, 0).length() < 1.0
-		_:
-			return absi(int(c.d) - int(c.dt)) <= 1
 
 
 func run() -> void:
@@ -192,6 +176,8 @@ func _exec(ins: Array) -> void:
 		"set_act":
 			var ac := _actor(int(a[0]))
 			if ac:
+				if State.is_swd4():
+					ac.flags |= 0x20   # 黑龙 0x14 (0x40b521): 在场时 +0x1a4 |= 0x20, ACT 交给逻辑循环推进 (FieldActor._act_frozen)
 				ac.set_act(int(a[1]))
 			State.actor_rec(int(a[0])).act = int(a[1])
 		"set_pose":
@@ -549,8 +535,8 @@ func _exec_swd4(op: String, a: Array) -> bool:
 			var pa := _actor(int(a[0]))
 			if pa:
 				pa.clear_er()
-				pa.play(int(a[1]))
 				pa.flags |= 0x20
+				pa.play(int(a[1]))
 				pa.next_pose = int(a[2])
 			else:
 				State.actor_rec(int(a[0])).pose = int(a[1])
@@ -558,6 +544,7 @@ func _exec_swd4(op: String, a: Array) -> bool:
 			var sp := _actor(int(a[0]))
 			if sp:
 				sp.next_pose = -1
+				sp.flags |= 0x20   # 0x40b780: 在场时 +0x1a4 |= 0x20 (FieldActor._act_frozen)
 			return false
 		"set_anim_speed":   # 0x16 (0x40b8d2): 在场时动画块 +0x7c |= 1, +0xaa = +0xac = w (每帧 w+1 tick, 换动作保留); 不在场报错
 			var sa := _actor(int(a[0]))

@@ -40,11 +40,55 @@ var _sw_carry_off: Variant = null
 ## ATK 0x10 wait_mark any 等的 [0x969290] 就是这个动作的记号位 (0x4554e0 的返回值); 动作缺失返回 −1, 等待立即通过
 const SW_BASE_POSE := {1: 0x19, 2: 0x1a, 3: 0x1a, 4: 0x20, 9: 0x1a, 0xd: 0x1a, 0x17: 0x1a}
 
+var _sw_base := -1
+
+
+## 黑龙跑向目标 (状态 0x38: ATK 0x0E / 0x32 / 0x51) 到位时 0x4548a0 收尾 (0x454d04–0x454d2c): 清 +0x1838 (ATK set_pose 设的动作),
+## 状态 +0x1834 恢复成进跑步前存的 +0x1836 (= 指令号, set_state 0x451ac9 保存)。下一帧执行器 0x4656b0 又按指令号走 0x455330 / 0x4554e0,
+## 重新播底动作 0x19 / 0x1a / 0x20 (动作号和当前不同就从头播)。以前只在 ATK 开头播一次, 跑完停在跑步动作上, wait_mark any 拿跑步动作的
+## 帧号比底动作的记号立刻通过 —— 敌人普攻 (脚本里没有 set_pose) 看不到出手动作 (用户反馈)。
+## 跳回 (0x454e2e) / 冲回原位 (0x455317) 结束是回待机状态 0, 不走这里
+func _sw_after_run(st: Dictionary) -> void:
+	if not State.is_swd4() or str(st.get("to", "")) != "target" or st.get("fig", false) or caster != atk_owner:
+		return
+	if _sw_base >= 0 and caster.actor and caster.actor.has_pose(_sw_base):
+		_play(_sw_base)
+		_slots[0].done.clear()
+
+
+## 调试: --atk-shot=<目录> 时, ATK set_pose 的动作开始 / 一半 / 播完前各存一张截图 (<目录>/<序号>_<施术者>_p<动作>_<start|mid|end>.png)
+static var _dbg_shot_n := 0
+
+
+func _dbg_pose_shots(p: int) -> void:
+	var dir := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--atk-shot="):
+			dir = a.get_slice("=", 1)
+	if dir == "" or not caster or not is_instance_valid(caster.actor):
+		return
+	var ca: FieldActor = caster.actor
+	var who := caster.name
+	DirAccess.make_dir_recursive_absolute(dir)
+	_dbg_shot_n += 1
+	var n := _dbg_shot_n
+	for k in [["start", 0.0], ["mid", 0.5], ["end", 1.0]]:
+		var want: float = (ca.pose_len - 1) * float(k[1])
+		while is_instance_valid(ca) and ca.pose == p and ca.pose_tick < want:
+			await get_tree().process_frame
+		if not is_instance_valid(ca) or ca.pose != p:
+			return
+		await RenderingServer.frame_post_draw
+		var path := "%s/%d_%s_p%d_%s.png" % [dir, n, who, p, k[0]]
+		get_viewport().get_texture().get_image().save_png(path)
+		print("ATKSHOT %s tick=%.1f/%d f=%d t=%.3f" % [path, ca.pose_tick, ca.pose_len, Engine.get_process_frames(), Time.get_ticks_msec() / 1000.0])
+
 
 func run() -> void:
 	atk_owner = caster
 	if State.is_swd4():
 		var bp := int(SW_BASE_POSE.get(int(act.get("_cmd", 0)), -1))
+		_sw_base = bp
 		if bp >= 0 and caster.actor and caster.actor.has_pose(bp):
 			_play(bp)   # 脚本里的 pose 步骤随后立刻覆盖 (= +0x1838 优先)
 			if OS.get_cmdline_user_args().has("--trace-events"):
@@ -65,7 +109,9 @@ func run() -> void:
 			caster = eu
 			_slots[0].actor = caster.actor
 		if OS.get_cmdline_user_args().has("--trace-events"):
-			print("ATK f=%d %s #%d %s" % [Engine.get_process_frames(), caster.name, i - 1, str(st)])
+			var ca0: FieldActor = caster.actor if caster and is_instance_valid(caster.actor) else null
+			print("ATK f=%d t=%.3f %s #%d pose=%s tick=%s/%s %s" % [Engine.get_process_frames(), Time.get_ticks_msec() / 1000.0, caster.name, i - 1,
+				str(ca0.pose) if ca0 else "-", str(snappedf(ca0.pose_tick, 0.1)) if ca0 else "-", str(ca0.pose_len) if ca0 else "-", str(st)])
 		match str(st.t):
 			"pose":
 				# set_pose (0x15 → 0x431787): 只写动作号, 立刻切, 不等上一个动作 (以前等上一个播完才切, 三刀之间拖很长; 用户反馈)
@@ -73,6 +119,7 @@ func run() -> void:
 					_play_fig(int(st.pose))
 				else:
 					_play(int(st.pose))
+					_dbg_pose_shots(int(st.pose))
 			"wait_anim":
 				# wait_anim (0x13 → 0x44a060): 参数 0 = 等执行者当前动作播完 (播放器 = 单位 +0x14, +0xc0 bit0: 帧流读到 2O 时
 				# 0x41ddfe 置位); 参数 N = 等播到第 N 帧 (+0xb0 ≥ N), 然后写 区间循环起点 +0xa4 = 终点 +0xa6 = N, 不定格。
@@ -92,6 +139,7 @@ func run() -> void:
 				# 原版移动指令 (0x0e run_to_target 等) 不等前一个动作播完, 直接切动作开始移动 (要等用 wait_anim)
 				pending = 0.0
 				await _move(st)
+				_sw_after_run(st)
 			"effect":
 				_spawn_fx(st)
 				await _wait(TICK)
@@ -166,16 +214,29 @@ func run() -> void:
 				match str(st.op):
 					"instant":
 						cam_instant = true    # camera_instant_on (0x24): 之后的镜头指令不等到位
+						sw_cam_instant = true
 					"instant_off":
 						cam_instant = false   # camera_instant_off (0x25): 之后的镜头指令等镜头到位再往下
+						sw_cam_instant = false
 					_:
+						if str(st.op) == "reset_follow":
+							sw_cam_instant = true   # 黑龙 0x1e (0x46e5ff) 也把 [0x94dc7c] 置 1
 						bt.cam_op(st, caster, targets)
 				if OS.get_cmdline_user_args().has("--trace-cam"):
 					print("CAM f=%d %s mode=%s ang=%s angt=%s d=%.0f dt=%.0f" % [Engine.get_process_frames(), str(st.op), str(bt.cam.mode), str(bt.cam.ang.round()), str(bt.cam.angt.round()), bt.cam.d, bt.cam.dt])
 				# 等镜头到位: pos / look / zoom 和 0x29 对准施术者 (第二次进入 0x44a80e 才检查到位); 0x2a 不等
-				if str(st.op) in ["look", "zoom", "pos", "follow_caster"] and not cam_instant:
+				var sw := State.is_swd4()
+				if str(st.op) in ["look", "zoom", "pos", "follow_caster"] and not (sw_cam_instant if sw else cam_instant):
 					var t0 := _now()
-					await bt.cam_wait()
+					var ch := -1
+					if sw:
+						ch = {"look": 1, "zoom": 2}.get(str(st.op), 0)   # pos / follow_caster → 注视点
+					await bt.cam_wait(ch)
+					pending = maxf(pending - (_now() - t0), 0.0)
+				elif sw and str(st.op) in ["look", "zoom", "pos", "follow_caster"]:
+					# 黑龙 0x26–0x29 不等到位时也占两拍: 第一次进来设目标并结束本拍 (+0x10 = 1), 下一拍见 [0x94dc7c] ≠ 0 前进并结束本拍
+					var t0 := _now()
+					await _wait(2.0 / 35.0)
 					pending = maxf(pending - (_now() - t0), 0.0)
 			"message":
 				bt._message(str(st.text))
@@ -542,6 +603,11 @@ func _branch_true(st: Dictionary) -> bool:
 
 
 var cam_instant := false   # [0x907df4]: 0 = 镜头指令等到位 (默认)
+## 黑龙的「镜头指令不等到位」[0x94dc7c] 是全局变量, 不随招式重置: 只有 ATK 0x24 / 0x1e 置 1 (0x46e82f / 0x46e5ff)、0x25 清 0 (0x46e84d),
+## 没有别的写入 (开战也不清)。几乎所有招式开头都是 0x24 且不清 (9000 个里 8791 个结束时还是 1), 只有开场演出等少数脚本末尾 0x25。
+## 以前按苍之涛做成每个招式从 0 开始 → 墨家拳 (ATK 101, 脚本里没有 0x24) 的 zoom 每次都等距离通道到位 (1500→800 约 1.3 秒),
+## 出拳动作 61 (51 帧) 播完才放拳影 (用户反馈)。原版只在开场演出 0x25 之后的第一次出手会等
+static var sw_cam_instant := false
 
 
 # ---------------- 残影 (ATK 0x36) / 武器拖尾 (ATK 0x3b) ----------------
@@ -1070,7 +1136,7 @@ func _sw_particle(st: Dictionary) -> void:
 	for pl in places:
 		var em: FxEmitter = Fx.spawn_particles(bt.world_node(), int(st.id), bt.to_world(pl), bt.cam3d())
 		if OS.get_cmdline_user_args().has("--trace-events"):
-			print("ATK_PARTICLE id=%d at=%s pos=%s ok=%s" % [int(st.id), at, str(pl.round()), em != null])
+			print("ATK_PARTICLE id=%d at=%s pos=%s ok=%s f=%d t=%.3f" % [int(st.id), at, str(pl.round()), em != null, Engine.get_process_frames(), Time.get_ticks_msec() / 1000.0])
 
 
 func _sw_particle_base(u: BattleUnit) -> Vector3:
