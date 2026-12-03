@@ -149,7 +149,7 @@ autoplay: ## 自动通关测试: 机器人从新游戏一路触发剧情直到�
 	cd godot && "$(GODOT)" --headless --path . res://scenes/field.tscn -- --sd --autoplay --speed=4 --auto-battle --auto-advance=0.05 --no-encounter --no-voice --ap-limit=3600 > ../out/autoplay.log 2>&1; \
 	  grep -E "^AP .*(PROGRESS|DONE|STUCK|LIMIT)|SCRIPT ERROR|AP BATTLE" ../out/autoplay.log | tail -40
 
-.PHONY: test-ground-item test-wave test-boss-hp test-figtalk-choice test-item-use test-equip-preview test-pad test-minimap packs win editor editor-run editor-test podtool pod-key test-mod-m1 test-mod-m6 test-mod-m7 test-mod-m8 test-mod-m9 test-mod-m10 test-mod-e2 test-mod-e4 test-mod-t1 test-swd4-mod-e2 test-swd4-mod-e4 test-swd4-mod-m1 test-swd4-mod-m10 test-swd4-mod-m6 test-swd4-mod-m7 test-swd4-mod-m8 test-swd4-mod-m9 test-swd4-mod-pod test-swd4-mod-t1 test-swd4-workshop test-rebirth rebirth-data test-guishen-upgrade
+.PHONY: test-loading test-ground-item test-wave test-boss-hp test-figtalk-choice test-item-use test-equip-preview test-pad test-minimap packs win editor editor-run editor-test podtool pod-key test-mod-m1 test-mod-m6 test-mod-m7 test-mod-m8 test-mod-m9 test-mod-m10 test-mod-e2 test-mod-e4 test-mod-t1 test-swd4-mod-e2 test-swd4-mod-e4 test-swd4-mod-m1 test-swd4-mod-m10 test-swd4-mod-m6 test-swd4-mod-m7 test-swd4-mod-m8 test-swd4-mod-m9 test-swd4-mod-pod test-swd4-mod-t1 test-swd4-workshop test-rebirth rebirth-data test-guishen-upgrade
 pod-key: ## 生成 .pod 主密钥的本地副本 (不进仓库; 已有 masterkey.go 时沿用, 只补游戏端)
 	python3 -I $(T)/gen_pod_key.py
 
@@ -248,6 +248,11 @@ test-act-frozen: ## 黑龙地图角色不带 0x20 时 ACT 不推进 (0x4afae0 / 
 	@log=$$(mktemp); ( cd godot && exec "$(GODOT)" --path . res://scenes/field.tscn -- --bg --park-mouse --game=swd4 --sd --map=12101 --pos=4495,505,3500 --auto-advance=0.05 --no-encounter --no-music --act-frozen-test > $$log 2>&1 ) & pid=$$!; \
 	for i in $$(seq 1 120); do kill -0 $$pid 2>/dev/null || break; sleep 1; done; kill $$pid 2>/dev/null && echo "AF FAIL 超时"; wait $$pid 2>/dev/null; \
 	grep -E "^AF (ok|FAIL|PASS)|SCRIPT ERROR" $$log; rm -f $$log godot/override.cfg
+
+test-loading: ## 换地图读取画面: 苍之涛 0x46e1ba (9005) / 黑龙 0x49af20 (背景 9027「读取」640×480 每画一次推进一帧、进度条 9070 动作 3 / 框动作 4 在 (200,430)) → LD PASS / FAIL (要窗口: --bg --park-mouse)
+	@for g in czt swd4; do log=$$(mktemp); ( cd godot && exec "$(GODOT)" --path . res://scenes/field.tscn -- --bg --park-mouse --game=$$g --sd $$( [ $$g = swd4 ] && echo --map=12101 || echo --map=12201 --loading-dest=12403 ) --no-music --no-encounter --loading-test > $$log 2>&1 ) & pid=$$!; \
+	for i in $$(seq 1 120); do kill -0 $$pid 2>/dev/null || break; sleep 1; done; kill $$pid 2>/dev/null && echo "LD FAIL $$g 超时"; wait $$pid 2>/dev/null; \
+	echo "[$$g]"; grep -E "^LD (ok|FAIL|PASS)|SCRIPT ERROR" $$log; rm -f $$log godot/override.cfg; done
 
 test-ground-item: ## 黑龙地上物品 (墨家大寨瞭望台 4032, ACT 30 动作 14, 标志 0x6c4): 鼠标点击重新拾取不跳过 0x200 (0x4ad468) / 距离 > 350 不拿、空格拾取、拾取后隐藏且粒子停发、换图回来仍隐藏 → GI PASS / FAIL (要窗口: --bg --park-mouse)
 	@log=$$(mktemp); ( cd godot && exec "$(GODOT)" --path . res://scenes/field.tscn -- --bg --park-mouse --game=swd4 --sd --map=12101 --pos=6653,500,8300 --auto-advance=0.05 --no-encounter --no-music --ground-item-test > $$log 2>&1 ) & pid=$$!; \
