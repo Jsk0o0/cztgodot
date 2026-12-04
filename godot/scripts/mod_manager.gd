@@ -5,7 +5,12 @@ extends Node
 ## 启用 / 停用、加载顺序存在设置里: mods/disabled = [mod id], mods/order = [mod id] (越靠前越先加载)。改动在下次启动游戏时生效。
 ##
 ## mod 内容 (文件夹或 .pod 归档里的路径):
-##   mod.json         {"id": "作者.名字", "name": 显示名, "version": "1.0.0", "author": 作者, "game": 适配版本, "description": 简介}
+##   mod.json         {"id": "作者.名字", "name": 显示名, "version": "1.0.0", "author": 作者, "game": 适配版本, "description": 简介,
+##                     "target": 适用游戏 (GameProfiles id: "czt" 苍之涛 / "swd4" 黑龙; 没写 = "czt")}
+##                    target 不是当前游戏的 mod 列出来但标「无法加载」(编号、数据格式都对不上)。
+##                    每部游戏各自的 mod 目录 (Game.user_path("mods")) 和设置节 (_sect(): 苍之涛 [mods], 别的 [mods_<id>])
+##                    下面 items / monsters / battles / skills / characters / newgame / quests 是苍之涛的格式;
+##                    黑龙的这几种文件按黑龙原版数据解析, 格式见 swd4/mod_swd4.gd (ModSwd4)
 ##   maps/<地图号>.json {"npcs": [{"id": "@npc:1", "name": 显示名, "act": 模型 ACT, "pose": 0, "facing": 0,
 ##                                "pos": [x, y, z], "event": "@event:1", "ai": 0, "flags": 8224}]}   追加到原版地图角色表
 ##   events.json      {"1": [[位置, 指令, 参数...], ...]}   格式同 extracted/game/events/*.json 的 codes (跳转写目标位置)
@@ -13,6 +18,8 @@ extends Node
 ##   models.json      自定义模型 (M4): {"1": {"name", "file": "models/x.glb", "scale": 1.0, "yaw": 0, "ground": 脚底高度,
 ##                      "poses": {"0": {"clip": 动画名, "loop": true, "ticks": 帧数 (35 帧/秒)}, "4": {...}}}}
 ##                    NPC 的 "act" 写 "@model:N" 用它; 动作号对应原版 (0 待机, 4 行走…), 没给的动作保持当前动画
+##   voice/<key>.ogg  对白配音 (Ogg Vorbis): key = 剧本 text 原文 md5 前 16 位 (Game.voice_key, 生成见 tools/gen_voice.py);
+##                    多个 mod 有同一句时后加载的生效。设定「对白配音」开着就播 (Game.play_voice)
 ##   quests.json      任务 (M7): {"1": {"text": "☆任务名", "accept": "@flag:N", "done": "@flag:M"}}
 ##                    同原版 records.quests (★主线 / ☆支线 写在文字开头): 接受旗标置位、完成旗标未置位 → 记载「未完成任务」,
 ##                    完成旗标置位 → 「已完成任务」。旗标只能用本 mod 的 @flag
@@ -20,6 +27,23 @@ extends Node
 ##                    = 复制原版那条 ObjDATA 记录 (battle.json objs: 分类 sub、图标、使用演出 atk_id、范围、可用场合…),
 ##                    只改上面这几个字段; fx1[0] 生命 / fx1[1] 体力 / fx2[0] 灵力 的恢复量编码同 Formula.amount
 ##                    (≤10000 定值, 10001–10099 百分比 (≥99 = 全满), >20000 上限倍数)。菜单 / 商店 / 地图使用 / 战斗都读这条记录
+##   tweaks.json      界面 / 操作微调 (T1, 原版没有的功能交给 mod 做; 没有 mod 写时一切照原版): 三节都可选, 不认识的键拒绝加载
+##     "field_menu":  {"keys": ["Escape", ...], "page": "status"}  大地图上这些键也打开主菜单 (原版只有 Enter / 点右上角卷轴),
+##                    page = 打开后直接到哪页: status / item / equip / qishu / jiguan / tianshu / jizai / system
+##                    (键名同 OS.find_keycode_from_string; 按着 Shift / Ctrl / Alt 时不算, 不占原版 Shift+Esc)
+##     "camera":      {"wheel": "pitch" / "distance" / "both", "invert": false, "pitch_step": 2, "pitch_min": 5, "pitch_max": 75,
+##                     "dist_step": 100, "dist_min": 800, "dist_max": 4000}
+##                    大地图上滚轮调镜头 (往上滚 = 俯仰角变小 / 拉近, invert 反过来); 事件里、菜单开着、禁止转镜头的地图 (标志 0x20) 不动;
+##                    当前值已经在范围外时只往范围里走; Tab 回正时一起恢复滚动前的俯仰角和距离
+##     "damage_numbers": 战斗飘字 hp / heal / mp / sp / money 换成 mod 自己的样式 (miss / 无效 / 宣告死亡照原版图)
+##                    {"font": "fonts/x.ttf" 或 "digits": "images/digits.png" (一行 10 格 0–9 等宽), "size": 字高 36,
+##                     "spacing": 字间距 0, "outline_size": 描边 0, "color": "#rrggbb[aa]", "outline_color", "prefix": "",
+##                     "splash": 墨迹底图 png, "splash_color", "splash_scale": 1.4 (相对整串数字宽),
+##                     "kinds": {"hp": {上面的 color / outline_color / prefix / splash / splash_color / splash_scale 可逐项覆盖}, ...},
+##                     "anim": {"duration": 1.2, "fade": 0.4, "rise": 30, "rise_time": 0.3, "scale_from": 1.0, "scale_time": 0.15,
+##                              "stagger": 0.04, "bounce": 8, "tilt": 0, "splash_time": 0.2}}
+##                    写了 kinds 就只换列出的类型, 没写 kinds 五种都换; 字体 / 图片 ≤ 8MB
+##                    多个 mod 写了同一节: 后加载的整节生效 (记一条冲突)
 ## 符号引用 (加载时换成实际编号, 原版的东西直接写数字):
 ##   "@npc:N"   → 角色号 0x9000 + 槽 × 256 + N   (N < 256)
 ##   "@event:N" → 事件号 1000000 + 槽' × 1000 + N
@@ -85,7 +109,10 @@ const MONSTER_STATS := ["level", "hp", "mp", "sp", "atk", "def", "spd", "matk", 
 const MONSTER_KEYS := ["name", "desc", "exp", "money", "drop", "counter"] + MONSTER_STATS   # mod 怪物能改的字段
 const BATTLE_SIMPLE_OPS := ["set_battle_music", "play_battle_music", "set_initiative", "start_battle", "run_battle_turns", "end_script", "end"]
 const MAX_MODEL_BYTES := 20 * 1024 * 1024
-const ROOT := "user://mods"
+## 工坊目录: 苍之涛 user://mods (沿用), 别的游戏 user://<id>/mods
+var ROOT: String:
+	get:
+		return Game.user_path("mods")
 
 ## 找到的全部 mod (工坊菜单列表用): {id, name, version, author, description, kind: "dir"/"pod", path, size, fingerprint,
 ##   dev (命令行指定), enabled, status: "loaded" / "disabled" / "error", error, preview: PackedByteArray}
@@ -108,6 +135,8 @@ var newgame := {}         # 改开局 (newgame.json)
 var _orig := {}           # 被覆盖的原版数据备份 ("obj:1" / "growth:1" → 原值), reload 时还原
 var map_npc_edits := {}   # 地图号 (字符串) → [改 / 删原版 NPC]
 var map_encounters := {}  # 地图号 (字符串) → [{battle, weight, zones}]
+var voices := {}          # 配音 key → Ogg Vorbis 字节 (voice/<key>.ogg)
+var voice_mod := ""       # 提供 voices 的那个配音包 (只用加载顺序里第一个启用的)
 var quests: Array = []    # 任务 (格式同 records.quests: text / flag_accept / flag_done / main), 记载页接在原版后面
 var _injected: Array = [] # 上次注入 Battle.db.objs 的物品号 (reload 时先清掉)
 var errors: Array = []
@@ -120,11 +149,6 @@ var rinne_patches := {}   # 原版事件号 → 补丁列表
 var rinne_flags := {}     # 轮回篇旗标名 → 旗标号 (调试 --rinne-flags 用)
 var rinne_fragments: Array = []   # 梦的碎片 [{text, seen: [旗标号], changed: 旗标号}] (菜单页 MenuDream)
 var rinne_boxes := {}     # 地图号 (字符串) → 轮回篇新增事件框 (同 maps.json 的 boxes 格式, 只在轮回篇检测)
-
-
-func _ready() -> void:
-	reload()
-	_load_rinne()
 
 
 func _load_rinne() -> void:
@@ -182,6 +206,40 @@ func _pos_index(code: Array, pos: int) -> int:
 	return -1
 
 
+var tweaks := {}          # tweaks.json 合并结果: field_menu / camera / damage_numbers (已解析: 键码、字体、贴图、颜色)
+const TWEAK_KINDS := ["hp", "heal", "mp", "sp", "money"]
+const MENU_PAGES := ["status", "item", "equip", "qishu", "jiguan", "tianshu", "jizai", "system"]
+const MAX_ASSET_BYTES := 8 * 1024 * 1024
+
+
+func _ready() -> void:
+	if not Game.profile.is_empty():   # 启动选择画面还没选游戏: 等 Game.use_profile 选好再加载 (mod 要对照这部游戏的原版数据)
+		reload()
+	_load_rinne()   # 轮回篇 (苍之涛二周目) 数据: 只在苍之涛的事件里套补丁
+
+
+func _enabled() -> bool:
+	return Game.has_feature("mods")
+
+
+## 设置里记启用列表 / 加载顺序的节: 苍之涛沿用 [mods] (老玩家设置不用迁移), 别的游戏 [mods_<id>] (几部游戏的 mod 各管各的)
+func _sect() -> String:
+	var gid := str(Game.profile.get("id", GameProfiles.DEFAULT))
+	return "mods" if gid == GameProfiles.DEFAULT else "mods_" + gid
+
+
+## mod.json 的 "target": 这个 mod 适用于哪部游戏 (GameProfiles 的 id)。没写 = 苍之涛 (工坊最早只有苍之涛, 老 mod 都没写)
+static func mod_target(man: Dictionary) -> String:
+	return str(man.get("target", GameProfiles.DEFAULT))
+
+
+## 是不是这部游戏专用、要按它自己的原版数据格式解析的文件 (苍之涛格式的 items / monsters … 对黑龙不适用)
+func _json_cz(files: Dictionary, path: String) -> Variant:
+	if str(Game.profile.get("id", GameProfiles.DEFAULT)) != GameProfiles.DEFAULT:
+		return null   # 别的游戏: 这些文件由它自己的解析器处理 (黑龙见 ModSwd4.parse)
+	return _json(files, path)
+
+
 ## 重新扫描并加载 (工坊菜单改了启用 / 顺序后, 回到标题画面时调用; 进了游戏的地图数据在下次读图时才用到新结果)
 func reload() -> void:
 	installed.clear()
@@ -202,7 +260,12 @@ func reload() -> void:
 	skills.clear()
 	skill_edits.clear()
 	quests.clear()
+	voices.clear()
+	voice_mod = ""
+	tweaks.clear()
 	errors.clear()
+	if not _enabled():   # 这部游戏还没打开创意工坊 (GameProfiles features)
+		return
 	var srcs: Array = []
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--mod="):
@@ -221,7 +284,7 @@ func reload() -> void:
 			errors.append("%s: %s" % [m.path.get_file(), m.error])
 		installed.append(m)
 	# 加载顺序: 命令行的最先, 其余按设置 mods/order, 没排过的按 id
-	var order: Array = Game.get_setting("mods", "order", [])
+	var order: Array = Game.get_setting(_sect(), "order", [])
 	installed.sort_custom(func(x, y):
 		if x.dev != y.dev:
 			return x.dev
@@ -243,18 +306,18 @@ func reload() -> void:
 ## 启用的 mod (设置 mods/enabled): 新放进文件夹的 mod 默认不启用 (用户要求), 要在工坊里手动启用。
 ## 旧版设置记的是停用列表 mods/disabled: 第一次升级时把当时没停用的都记成启用, 保持原状
 func _enabled_ids(srcs: Array) -> Array:
-	if Game.has_setting("mods", "enabled"):
-		return Game.get_setting("mods", "enabled", [])
-	if not Game.has_setting("mods", "disabled"):
+	if Game.has_setting(_sect(), "enabled"):
+		return Game.get_setting(_sect(), "enabled", [])
+	if not Game.has_setting(_sect(), "disabled"):
 		return []
-	var disabled: Array = Game.get_setting("mods", "disabled", [])
+	var disabled: Array = Game.get_setting(_sect(), "disabled", [])
 	var ids: Array = []
 	for s in srcs:
 		if not s.dev:
 			var m := _read_source(str(s.path), false, [])
 			if m.status != "error" and not m.id in disabled and not m.id in ids:
 				ids.append(m.id)
-	Game.set_setting("mods", "enabled", ids)
+	Game.set_setting(_sect(), "enabled", ids)
 	return ids
 
 
@@ -266,7 +329,8 @@ func _read_source(path: String, dev: bool, enabled: Array) -> Dictionary:
 	var files := {}
 	if m.kind == "pod":
 		var r := Pod.read_file(path)
-		m.size = FileAccess.get_file_as_bytes(path).size() if FileAccess.file_exists(path) else 0
+		var fa := FileAccess.open(path, FileAccess.READ)   # 只要大小, 不整个读进来 (配音包 300MB+)
+		m.size = fa.get_length() if fa else 0
 		if not r.ok:
 			m.status = "error"
 			m.error = r.error
@@ -291,6 +355,13 @@ func _read_source(path: String, dev: bool, enabled: Array) -> Dictionary:
 		if man.has(k):
 			m[k] = str(man[k])
 	m.preview = files.get("preview.png", PackedByteArray())
+	m.target = mod_target(man)
+	var gid := str(Game.profile.get("id", GameProfiles.DEFAULT))
+	if m.target != gid:   # 别的游戏的 mod: 列出来但不加载 (数据格式 / 编号都对不上)
+		var tp := GameProfiles.find(m.target)
+		m.status = "error"
+		m.error = "这是《%s》的 mod，不能用于本作" % str(tp.get("name", m.target)) if not tp.is_empty() else "不认识的适用游戏 %s" % m.target
+		return m
 	m.files = files
 	if installed.any(func(o): return o.id == m.id and o.status != "error"):
 		m.status = "error"
@@ -395,6 +466,8 @@ func _inject_items() -> void:
 		var kk := str(key).get_slice(":", 1)
 		if str(key).begins_with("obj:"):
 			Battle.db.objs[kk] = _orig[key]
+		elif str(key).begins_with("sw4:"):   # 黑龙改过的别的原版数据 (ModSwd4.restore)
+			ModSwd4.restore(str(key), _orig[key])
 		else:
 			Battle.db.growth[kk] = _orig[key]
 	_orig.clear()
@@ -407,7 +480,9 @@ func _inject_items() -> void:
 		var srec: Dictionary = (Battle.db.objs[ks] as Dictionary).duplicate(true)
 		srec.merge(skill_edits[sid], true)
 		Battle.db.objs[ks] = srec
-	for c in chars:
+	if State.is_swd4():
+		ModSwd4.inject(self)   # 黑龙: 改队员 (格式不同, 见 ModSwd4)
+	for c in (chars if not State.is_swd4() else {}):
 		var sk := str(c)
 		var e: Dictionary = chars[c]
 		_orig["obj:" + sk] = Battle.db.objs[sk]
@@ -523,6 +598,220 @@ func _json(files: Dictionary, path: String) -> Variant:
 	return JSON.parse_string((files[path] as PackedByteArray).get_string_from_utf8())
 
 
+## tweaks.json → 解析好的 {field_menu, camera, damage_numbers} (没有文件 = {}); 有错 → _reject 并返回 null
+func _parse_tweaks(m: Dictionary, files: Dictionary) -> Variant:
+	if not files.has("tweaks.json"):
+		return {}
+	var tw: Variant = _json(files, "tweaks.json")
+	if not tw is Dictionary:
+		_reject(m, "tweaks.json 不是 JSON 对象")
+		return null
+	var out := {}
+	for sec in tw:
+		var v: Variant = tw[sec]
+		if not v is Dictionary:
+			_reject(m, "tweaks.json 的 %s 要写成对象" % sec)
+			return null
+		var r: Variant
+		match str(sec):
+			"field_menu":
+				r = _tweak_menu(m, v)
+			"camera":
+				r = _tweak_camera(m, v)
+			"damage_numbers":
+				r = _tweak_numbers(m, v, files)
+			_:
+				_reject(m, "tweaks.json 不认识的项 %s" % sec)
+				return null
+		if r == null:
+			return null
+		out[str(sec)] = r
+	return out
+
+
+func _tweak_bad(m: Dictionary, sec: String, d: Dictionary, allowed: Array) -> bool:
+	for k in d:
+		if not str(k) in allowed:
+			_reject(m, "tweaks.json 的 %s 不认识 %s" % [sec, k])
+			return true
+	return false
+
+
+func _tweak_menu(m: Dictionary, d: Dictionary) -> Variant:
+	if _tweak_bad(m, "field_menu", d, ["keys", "page"]):
+		return null
+	var codes: Array = []
+	var ks: Variant = d.get("keys", [])
+	if not ks is Array:
+		_reject(m, "field_menu.keys 要写成键名列表")
+		return null
+	for k in ks:
+		var c := OS.find_keycode_from_string(str(k))
+		if c == KEY_NONE:
+			_reject(m, "field_menu.keys 不认识的键名 %s" % str(k))
+			return null
+		codes.append(c)
+	var page := str(d.get("page", "status"))
+	if not page in MENU_PAGES:
+		_reject(m, "field_menu.page 只能是 %s" % ", ".join(MENU_PAGES))
+		return null
+	return {"keys": codes, "page": page}
+
+
+func _tweak_camera(m: Dictionary, d: Dictionary) -> Variant:
+	var nums := {"pitch_step": 2.0, "pitch_min": 5.0, "pitch_max": 75.0, "dist_step": 100.0, "dist_min": 800.0, "dist_max": 4000.0}
+	if _tweak_bad(m, "camera", d, ["wheel", "invert"] + nums.keys()):
+		return null
+	var wheel := str(d.get("wheel", "pitch"))
+	if not wheel in ["pitch", "distance", "both"]:
+		_reject(m, "camera.wheel 只能是 pitch / distance / both")
+		return null
+	var out := {"wheel": wheel, "invert": bool(d.get("invert", false))}
+	for k in nums:
+		var x: Variant = d.get(k, nums[k])
+		if not (x is float or x is int):
+			_reject(m, "camera.%s 要写数字" % k)
+			return null
+		out[k] = float(x)
+	if out.pitch_min > out.pitch_max or out.dist_min > out.dist_max or out.pitch_min < -89 or out.pitch_max > 89 or out.dist_min < 1:
+		_reject(m, "camera 的范围不对 (pitch −89–89, min ≤ max, dist_min ≥ 1)")
+		return null
+	return out
+
+
+const NUM_STYLE_KEYS := ["color", "outline_color", "prefix", "splash", "splash_color", "splash_scale"]
+const NUM_ANIM := {"duration": 1.2, "fade": 0.4, "rise": 30.0, "rise_time": 0.3, "scale_from": 1.0, "scale_time": 0.15,
+	"stagger": 0.04, "bounce": 8.0, "tilt": 0.0, "splash_time": 0.2}
+
+
+func _tweak_numbers(m: Dictionary, d: Dictionary, files: Dictionary) -> Variant:
+	if _tweak_bad(m, "damage_numbers", d, ["font", "digits", "size", "spacing", "outline_size", "kinds", "anim"] + NUM_STYLE_KEYS):
+		return null
+	var out := {"font": null, "digits": null}
+	if d.has("font") == d.has("digits"):
+		_reject(m, "damage_numbers 要写 font 或 digits (只写一个)")
+		return null
+	if d.has("font"):
+		var b: Variant = _asset(m, files, str(d.font), "damage_numbers.font")
+		if b == null:
+			return null
+		var sig := (b as PackedByteArray).slice(0, 4)
+		if not (sig == PackedByteArray([0, 1, 0, 0]) or sig.get_string_from_ascii() in ["OTTO", "true", "ttcf"]):
+			_reject(m, "damage_numbers.font 不是 ttf / otf 字体")
+			return null
+		var f := FontFile.new()
+		f.data = b
+		out.font = f
+	else:
+		var tex: Variant = _png(m, files, str(d.digits), "damage_numbers.digits")
+		if tex == null:
+			return null
+		out.digits = tex
+	for k in ["size", "spacing", "outline_size"]:
+		var x: Variant = d.get(k, {"size": 36, "spacing": 0, "outline_size": 0}[k])
+		if not (x is float or x is int):
+			_reject(m, "damage_numbers.%s 要写数字" % k)
+			return null
+		out[k] = float(x)
+	if out.size < 4 or out.size > 200:
+		_reject(m, "damage_numbers.size 要在 4–200 之间")
+		return null
+	var base: Variant = _num_style(m, files, d, {"color": Color.WHITE, "outline_color": Color.BLACK, "prefix": "", "splash": null,
+		"splash_color": Color.WHITE, "splash_scale": 1.4}, "damage_numbers")
+	if base == null:
+		return null
+	var kinds := {}
+	var kd: Variant = d.get("kinds", null)
+	if kd != null:
+		if not kd is Dictionary:
+			_reject(m, "damage_numbers.kinds 要写成对象")
+			return null
+		for k in kd:
+			if not str(k) in TWEAK_KINDS or not kd[k] is Dictionary:
+				_reject(m, "damage_numbers.kinds 只能有 %s (各写成对象)" % ", ".join(TWEAK_KINDS))
+				return null
+			if _tweak_bad(m, "damage_numbers.kinds." + str(k), kd[k], NUM_STYLE_KEYS):
+				return null
+			var ks: Variant = _num_style(m, files, kd[k], base, "damage_numbers.kinds." + str(k))
+			if ks == null:
+				return null
+			kinds[str(k)] = ks
+	else:
+		for k in TWEAK_KINDS:
+			kinds[k] = base
+	out.kinds = kinds
+	var anim := NUM_ANIM.duplicate()
+	var ad: Variant = d.get("anim", {})
+	if not ad is Dictionary:
+		_reject(m, "damage_numbers.anim 要写成对象")
+		return null
+	if _tweak_bad(m, "damage_numbers.anim", ad, NUM_ANIM.keys()):
+		return null
+	for k in ad:
+		if not (ad[k] is float or ad[k] is int) or float(ad[k]) < 0:
+			_reject(m, "damage_numbers.anim.%s 要写非负数字" % k)
+			return null
+		anim[k] = float(ad[k])
+	anim.duration = clampf(anim.duration, 0.2, 5.0)
+	anim.fade = minf(anim.fade, anim.duration)
+	out.anim = anim
+	return out
+
+
+## 一组飘字样式 (颜色 / 前缀 / 墨迹), 没写的项沿用 base
+func _num_style(m: Dictionary, files: Dictionary, d: Dictionary, base: Dictionary, sec: String) -> Variant:
+	var st := base.duplicate()
+	for k in ["color", "outline_color", "splash_color"]:
+		if d.has(k):
+			if not d[k] is String or not Color.html_is_valid(str(d[k])):
+				_reject(m, "%s.%s 要写颜色 #rrggbb 或 #rrggbbaa" % [sec, k])
+				return null
+			st[k] = Color.html(str(d[k]))
+	if d.has("prefix"):
+		st.prefix = str(d.prefix).left(4)
+	if d.has("splash_scale"):
+		if not (d.splash_scale is float or d.splash_scale is int):
+			_reject(m, "%s.splash_scale 要写数字" % sec)
+			return null
+		st.splash_scale = float(d.splash_scale)
+	if d.has("splash"):
+		var tex: Variant = _png(m, files, str(d.splash), sec + ".splash")
+		if tex == null:
+			return null
+		st.splash = tex
+	return st
+
+
+func _asset(m: Dictionary, files: Dictionary, path: String, what: String) -> Variant:
+	if not files.has(path):
+		_reject(m, "%s 的文件 %s 不存在" % [what, path])
+		return null
+	var b: PackedByteArray = files[path]
+	if b.size() > MAX_ASSET_BYTES:
+		_reject(m, "%s 超过 8MB" % what)
+		return null
+	return b
+
+
+func _png(m: Dictionary, files: Dictionary, path: String, what: String) -> Variant:
+	var b: Variant = _asset(m, files, path, what)
+	if b == null:
+		return null
+	var img := Image.new()
+	if img.load_png_from_buffer(b) != OK:
+		_reject(m, "%s 不是 png 图片" % what)
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+## 大地图: 这个键是不是 mod 加的「打开主菜单」键 (按着修饰键不算); 是 → 要打开的页, 否则 ""
+func field_menu_page(e: InputEventKey) -> String:
+	var fm: Dictionary = tweaks.get("field_menu", {})
+	if fm.is_empty() or e.shift_pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed or not e.keycode in fm.keys:
+		return ""
+	return fm.page
+
+
 func _reject(m: Dictionary, msg: String) -> void:
 	m.status = "error"
 	m.error = msg
@@ -587,7 +876,7 @@ func _load_mod(m: Dictionary) -> void:
 				"meta": {"act": aid, "poses": poses, "groups": [{"glb": "@mod"}]}}
 	# 自定义物品: 复制原版物品记录, 只改允许的字段
 	var new_items := {}
-	var itm: Variant = _json(files, "items.json")
+	var itm: Variant = _json_cz(files, "items.json")
 	if itm is Dictionary:
 		Battle.load_db()
 		for k in itm:
@@ -624,7 +913,7 @@ func _load_mod(m: Dictionary) -> void:
 	# 自定义怪物: 复制原版怪物记录, 只改允许的字段
 	var new_monsters := {}
 	var new_bestiary: Array = []
-	var mon: Variant = _json(files, "monsters.json")
+	var mon: Variant = _json_cz(files, "monsters.json")
 	if mon is Dictionary:
 		var recs: Dictionary = _records().get("bestiary_by_id", {})
 		for k in mon:
@@ -692,7 +981,7 @@ func _load_mod(m: Dictionary) -> void:
 				new_bestiary.append(be)
 	# 自定义战斗: 复制原版普通战场, 换敌人
 	var new_battles := {}
-	var bts: Variant = _json(files, "battles.json")
+	var bts: Variant = _json_cz(files, "battles.json")
 	if bts is Dictionary:
 		for k in bts:
 			var e: Variant = bts[k]
@@ -730,7 +1019,7 @@ func _load_mod(m: Dictionary) -> void:
 	# 技能 / 绝技
 	var new_skills := {}
 	var new_sedits := {}
-	var sk: Variant = _json(files, "skills.json")
+	var sk: Variant = _json_cz(files, "skills.json")
 	if sk is Dictionary:
 		Battle.load_db()
 		for k in sk:
@@ -786,7 +1075,7 @@ func _load_mod(m: Dictionary) -> void:
 				new_skills[skill_id(mod_id, int(k))] = rec
 	# 改队员 / 开局
 	var new_chars := {}
-	var ch: Variant = _json(files, "characters.json")
+	var ch: Variant = _json_cz(files, "characters.json")
 	if ch is Dictionary:
 		for k in ch:
 			if int(k) not in [1, 2, 3] or not ch[k] is Dictionary:
@@ -807,7 +1096,7 @@ func _load_mod(m: Dictionary) -> void:
 				_reject(m, "队员 %s 的 map_act 要是 ACT 号或 @model:N" % k)
 				return
 			new_chars[int(k)] = e
-	var ng: Variant = _json(files, "newgame.json")
+	var ng: Variant = _json_cz(files, "newgame.json")
 	var new_ng := {}
 	if ng is Dictionary:
 		for key in ng:
@@ -817,7 +1106,7 @@ func _load_mod(m: Dictionary) -> void:
 		new_ng = _resolve(ng, mod_id)
 	# 任务: 只能用本 mod 的旗标 (不能把原版任务的旗标挂到别处)
 	var new_quests: Array = []
-	var qs: Variant = _json(files, "quests.json")
+	var qs: Variant = _json_cz(files, "quests.json")
 	if qs is Dictionary:
 		var keys: Array = qs.keys()
 		keys.sort_custom(func(x, y): return int(x) < int(y))
@@ -834,6 +1123,19 @@ func _load_mod(m: Dictionary) -> void:
 				return
 			var text := str(e.text)
 			new_quests.append({"text": text, "flag_accept": fa, "flag_done": fd, "main": text.begins_with("★"), "mod": mod_id})
+	if State.is_swd4():   # 黑龙: 物品 / 怪物 / 战斗 / 技能 / 队员 / 开局 / 任务按黑龙自己的数据格式解析 (ModSwd4)
+		var sw: Variant = ModSwd4.parse(self, m, files, new_models)
+		if sw == null:
+			return
+		new_items = sw.items
+		new_monsters = sw.monsters
+		new_bestiary = sw.bestiary
+		new_battles = sw.battles
+		new_skills = sw.skills
+		new_sedits = sw.sedits
+		new_chars = sw.chars
+		new_ng = sw.newgame
+		new_quests = sw.quests
 	var new_npcs := {}
 	var new_names := {}
 	var new_enc := {}
@@ -880,6 +1182,9 @@ func _load_mod(m: Dictionary) -> void:
 			if rec.has("name"):
 				new_names[rec.actor] = str(rec.name)
 			new_npcs.get_or_add(mid, []).append(rec)
+	var new_tweaks: Variant = _parse_tweaks(m, files)
+	if new_tweaks == null:
+		return
 	events.merge(new_events)
 	names.merge(new_names)
 	models.merge(new_models)
@@ -904,26 +1209,58 @@ func _load_mod(m: Dictionary) -> void:
 	newgame.merge(new_ng, true)
 	for mid in new_enc:
 		map_encounters.get_or_add(mid, []).append_array(new_enc[mid])
+	for k in new_tweaks:
+		if tweaks.has(k):
+			errors.append("%s 和之前的 mod 都写了 tweaks.json 的 %s, 用 %s 的" % [mod_id, k, mod_id])
+		tweaks[k] = new_tweaks[k]
+	m.voice = is_voice_pack(m)
+	if m.voice and voice_mod == "":   # 配音包一次只用一个 (同一句台词各包都有, 混用会一句四川话一句台湾话)
+		voice_mod = m.id
+		for f in m.files:
+			var fs := str(f)
+			if fs.begins_with("voice/") and fs.ends_with(".ogg"):
+				voices[fs.get_file().get_basename()] = m.files[f]
 	m.status = "loaded"
 	m.files = {}   # 内容已经并进来了, 不再留着
 	mods.append(m)
 
 
-## 工坊菜单: 启用 / 停用 (记进设置, 下次 reload 生效)
-func set_enabled(mod_id: String, on: bool) -> void:
-	var enabled: Array = Game.get_setting("mods", "enabled", []).duplicate()
+## 带对白配音 (voice/*.ogg) 的 mod; 加载后 files 清空了, 看 m.voice
+func is_voice_pack(m: Dictionary) -> bool:
+	if m.get("voice", false):
+		return true
+	for f in m.get("files", {}):
+		if str(f).begins_with("voice/"):
+			return true
+	return false
+
+
+## 工坊菜单: 启用 / 停用 (记进设置, 下次 reload 生效)。启用配音包时停掉别的配音包 (一次只能用一个),
+## 返回因此被停用的 mod 名字
+func set_enabled(mod_id: String, on: bool) -> Array:
+	var enabled: Array = Game.get_setting(_sect(), "enabled", []).duplicate()
 	enabled.erase(mod_id)
 	if on:
 		enabled.append(mod_id)
-	Game.set_setting("mods", "enabled", enabled)
+	var off: Array = []
+	var me: Array = installed.filter(func(o): return o.id == mod_id)
+	if on and me.size() and is_voice_pack(me[0]):
+		for o in installed:
+			if o.id != mod_id and o.enabled and not o.dev and o.status != "error" and is_voice_pack(o):
+				enabled.erase(o.id)
+				o.enabled = false
+				o.status = "disabled"
+				off.append(str(o.name))
+	Game.set_setting(_sect(), "enabled", enabled)
 	for m in installed:
 		if m.id == mod_id and m.status != "error":
 			m.enabled = on
+	return off
 
 
 ## 工坊菜单: 调整加载顺序 (列表当前顺序写进设置)
 func set_order(ids: Array) -> void:
-	Game.set_setting("mods", "order", ids)
+	Game.set_setting(_sect(), "order", ids)
 
 
 ## 工坊菜单: 删除 (只删 user://mods 里的; 命令行指定的不删)
@@ -1021,6 +1358,9 @@ func instantiate_model(act: int) -> Node3D:
 
 ## 改开局 / 车芸地图模型: field 读完 new_game.json 后调用 (newgame = 原版 MAPS.DAT 段 1 + 全局角色)
 func apply_newgame(ng: Dictionary) -> void:
+	if State.is_swd4():
+		ModSwd4.apply_newgame(self, ng)   # 黑龙开局 / 队员格式不同
+		return
 	if newgame.is_empty() and not chars.has(1):
 		return
 	var ini: Dictionary = ng.init

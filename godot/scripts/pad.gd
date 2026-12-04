@@ -87,12 +87,18 @@ func _button(b: int) -> bool:
 	return false
 
 
+## 只因左摇杆而按着的方向键 (原版摇杆是另一组键码 0x104–0x107; 黑龙指令十字 0x472019 / 0x472211 只认方向键 0x86–0x89 和小键盘, 不认摇杆)
+var stick_only := {}
+
+
 func _send(code: int, pressed: bool, echo := false) -> void:
 	var ev := InputEventKey.new()
 	ev.keycode = code as Key
 	ev.physical_keycode = code as Key
 	ev.pressed = pressed
 	ev.echo = echo
+	if stick_only.has(code):
+		ev.set_meta("pad_stick", true)
 	Input.parse_input_event(ev)
 
 
@@ -104,14 +110,20 @@ func _process(delta: float) -> void:
 				want[c] = true
 	var sx := _axis(JOY_AXIS_LEFT_X)
 	var sy := _axis(JOY_AXIS_LEFT_Y)
+	var st := {}
 	if sx <= -STICK:
-		want[KEY_LEFT] = true
+		st[KEY_LEFT] = true
 	elif sx >= STICK:
-		want[KEY_RIGHT] = true
+		st[KEY_RIGHT] = true
 	if sy <= -STICK:
-		want[KEY_UP] = true
+		st[KEY_UP] = true
 	elif sy >= STICK:
-		want[KEY_DOWN] = true
+		st[KEY_DOWN] = true
+	stick_only.clear()
+	for c in st:
+		if not want.has(c):
+			stick_only[c] = true
+		want[c] = true
 	for c in _held.keys():
 		if not want.has(c):
 			_held.erase(c)

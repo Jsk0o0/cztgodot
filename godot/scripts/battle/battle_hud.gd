@@ -123,7 +123,8 @@ func _ready() -> void:
 	# 小游戏 / 护驾清单背景带 0x45b5f4 (黑色渐层 ACT 9317, 混合模式 4 = SRC×INVDESTALPHA + DST×INVSRCCOLOR; 后台缓冲没有 alpha →
 	# 目标 alpha 读作 1, 源项为 0 → 结果 = 背景 × (1 − 贴图色): 中间灰色部分把背景压暗约一半, 边缘黑色不变。以前当成滤色提亮, 是推测)
 	_band = TextureRect.new()
-	_band.texture = tex(DARK)
+	if not State.is_swd4():   # 黑龙 all_sys 没有 ACT 9317 (这条带只给苍之涛的龙颿 / 九天算尺 / 护驾清单用)
+		_band.texture = tex(DARK)
 	_band.position = Vector2(0, 75)
 	_band.size = Vector2(896, 486)
 	_band.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -180,7 +181,7 @@ func _process(delta: float) -> void:
 		_slide[k] = (_slide[k] as Vector2).move_toward(Vector2.ZERO, delta * 1600.0)
 	for p in _pops:
 		p.t += delta
-	_pops = _pops.filter(func(p): return p.t < 1.2)
+	_pops = _pops.filter(func(p): return p.t < _pop_life(p))
 	_c.queue_redraw()
 
 
@@ -298,24 +299,43 @@ func _draw() -> void:
 
 
 func _draw_bottom() -> void:
-	# 底框
-	_img(main(0), Vector2(0, 480))
-	_img(main(1), Vector2(0, 430))
-	_img(main(0), Vector2(775, 540))
-	_img(main(12), Vector2(720, 490))
-	_img(main(2), Vector2(0, 565))
-	var k := 0
+	# 底框 (宽屏: 左侧装饰贴屏幕左边, 右下一组贴右边, 底部木纹条铺满整屏; 4:3 时 _R() = 0, 和原版一样)
+	_img(main(0), Vector2(-_R(), 480))
+	_img(main(1), Vector2(-_R(), 430))
+	var t2 := main(2)
+	if Game.wide() and t2:
+		# 只取左边 640px 的纯木纹段横向铺满: 原图右端自带「自动 / 逃跑」底纹, 拉伸会跟着变形
+		var cy := t2.get_size().y
+		_c.draw_texture_rect_region(t2, Rect2(-_R(), 565, Game.ui_vp().x, cy), Rect2(0, 0, 640, cy))
+	else:
+		_img(main(2), Vector2(0, 565))
+	var n := 0
 	for u in bt.units:
 		if u and u.party and not u.absent and u.actor and not u.summon:   # 护驾没有队员面板
-			_draw_panel(u, Vector2(40 + 200 * k, 415) + _slide.get(u, Vector2.ZERO))
+			n += 1
+	# 宽屏: 队员面板在整屏宽度里均分; 左留 40, 最后一块右边留 160 给右下角装饰 (同原版 4:3: 40 / 240 / 440, 右缘 640)
+	var step := 200.0 if not Game.wide() or n <= 1 else maxf(200.0, (Game.ui_vp().x - 400.0) / float(n - 1))
+	var k := 0
+	for u in bt.units:
+		if u and u.party and not u.absent and u.actor and not u.summon:
+			_draw_panel(u, Vector2(40.0 - _R() + step * k, 415.0) + _slide.get(u, Vector2.ZERO))
 			k += 1
+	_c.draw_set_transform(Vector2(_R(), 0.0))
+	_img(main(0), Vector2(775, 540))
+	_img(main(12), Vector2(720, 490))
 	if auto:
 		_img(main(37), Vector2(650, 570))
-	var m := _c.get_local_mouse_position()
+	var m := _c.get_local_mouse_position() - Vector2(_R(), 0.0)
 	_img(main(4 if auto or Rect2(723, 570, 20, 20).has_point(m) else 3), Vector2(723, 570))
 	# 逃跑按钮: [0x9253d0] = 0 且战斗状态 ∈ {1, 2, 4–12} (指令环 / 清单等, 不含 3 选目标) 时才画 (0x45126e)
 	if not bt.no_escape and escape_shown():
 		_img(main(7 if want_escape or Rect2(746, 570, 20, 20).has_point(m) else 6), Vector2(746, 570))
+	_c.draw_set_transform(Vector2.ZERO)
+
+
+## 宽屏: 界面层已居中偏移 dx; 右边那组 (行动条 / 指令环 / 自动逃跑) 再右移 dx 贴屏幕右缘, 左上目标框左移 dx
+func _R() -> float:
+	return Game.ui_dx()
 
 
 func escape_shown() -> bool:
@@ -553,6 +573,7 @@ func _draw_enemy_icons() -> void:
 
 ## 行动条 (0x451330 / 0x432135)
 func _draw_atb() -> void:
+	_c.draw_set_transform(Vector2(_R(), 0.0))
 	_img(main(27), Vector2(545, 50))
 	_img(main(28), Vector2(545, 50))
 	for u in bt.units:
@@ -574,6 +595,7 @@ func _draw_atb() -> void:
 			var sb := int(u.rec.get("sub", 110))
 			var race := 9 if sb == 120 else clampi(sb - 110, 0, 10)
 			_img(tex(RACE % race), Vector2(x - 2, 63))
+	_c.draw_set_transform(Vector2.ZERO)
 
 
 ## 目标信息 (0x45a1e9): 选目标时的目标, 或场上只剩一个敌人
@@ -585,10 +607,12 @@ func _draw_target() -> void:
 			u = es[0]
 	if u == null or u.party:
 		return
+	_c.draw_set_transform(Vector2(-_R(), 0.0))
 	_img(main(24), Vector2(10, 5))
 	_text(u.name, Vector2(86, 12), 16, TEXT_COL, true)
 	_img(main(25), Vector2(51, 34))
 	_img_w(main(26), Vector2(51, 34), u.hp * 80 / maxi(u.hp_max, 1))
+	_c.draw_set_transform(Vector2.ZERO)
 
 
 # ---------------- 指令环 ----------------
@@ -602,6 +626,7 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 		sel += 1
 	sel = sel % 4
 	_ring = {"labels": labels, "enabled": enabled, "sub": sub, "center": center, "sel": sel, "t": 0.0}
+	_ring_keys.clear()
 	if bt.auto_pick():
 		await get_tree().create_timer(0.35).timeout
 		_ring = {}
@@ -612,16 +637,25 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 			_ring = {}
 			return -1
 		_ring.t += get_process_delta_time()
-		var r := _ring_hit()
+		var mok := _mouse_ok()
+		var r := _ring_hit() if mok else -1
 		var click := _clicked()
 		var rclick := _rclicked()
 		if r >= 0 and r != _ring.sel and _usable(r):
 			_ring.sel = r
 			Game.play_sound(Game.SFX_UI_SELECT)
-		# 方向键直接选对应方向的按钮 (上 / 下 / 左 / 右); Tab 依次轮换
-		var dirs := ["ui_up", "ui_down", "ui_left", "ui_right"]
-		for d in 4:
-			if Input.is_action_just_pressed(dirs[d]) and _usable(d) and _ring.sel != d:
+		# 方向键 (0x44ce3b 状态 1 主环 / 0x44cf65 状态 2 子环, 键 0x44efdc = 刚按下或连发): 按的方向就是当前选中的那一格 →
+		# 播 0x201、置键盘模式、确认 (0x44cfa0 → 0x44dd67, 同确认键); 否则选中那个方向的按钮 (0x44d7b8 / 0x44d8f8 / 0x44da67 / 0x44dbdc)。
+		# 所以按住方向键: 第一下选中, 连发到了就确认。以前只会选中, 要再按确认键
+		var dk: Array = _ring_keys.duplicate()
+		_ring_keys.clear()
+		for d in dk:
+			if _ring.sel == d and _usable(d):
+				_ring = {}
+				Game.play_sound(Game.SFX_UI_SELECT)
+				Game.play_sound(Game.SFX_UI_OK)
+				return d
+			if _usable(d) and _ring.sel != d:
 				_ring.sel = d
 				Game.play_sound(Game.SFX_UI_SELECT)
 		if Input.is_action_just_pressed("ui_focus_next"):
@@ -657,8 +691,13 @@ func _ring_pos(k: int) -> Vector2:
 	return RING_CENTER.lerp(to, clampf(float(_ring.t) / 0.15, 0.0, 1.0))
 
 
+## 鼠标位置 (界面坐标): 测试可以设 Battle.dbg_mouse 代替真实鼠标 (后台窗口的鼠标停在屏幕外)
+func _mpos() -> Vector2:
+	return bt.dbg_mouse if bt and bt.dbg_mouse != null else _c.get_local_mouse_position()
+
+
 func _ring_hit() -> int:
-	var m := _c.get_local_mouse_position()
+	var m := _mpos() - Vector2(_R(), 0.0)
 	for k in 4:
 		if Rect2(_ring_pos(k), Vector2(66, 66)).has_point(m):
 			return k
@@ -669,6 +708,15 @@ var _lclick := false   # 上次取走之后有没有按过左键 / 右键 (_inpu
 var _rclick := false
 var _pick_wheel := 0             # 选目标时的滚轮 (0x40ec05)
 var _pick_mouse := Vector2.ZERO  # 上一帧鼠标: 没动就不按悬停改目标, 否则键盘选的目标会被鼠标顶回去
+
+
+## 战斗鼠标处理 0x44d1d1 (黑龙 0x472580) 开头: 键盘模式 [0xafdc4c] (Game.kb_mode) 时整段跳过 (指令环 / 清单 / 护驾清单 / 选目标的
+## 悬停、左键、滚轮); 按着左键或右键 (0x44d227) 才清掉它, 同一帧照常处理 —— 所以点击照样生效, 只是鼠标不动时悬停不抢键盘选的项。
+## 右键取消在键盘处理 0x44cc2b 里, 不受影响
+func _mouse_ok() -> bool:
+	if Game.kb_mode and (_lclick or _rclick or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+		Game.kb_mode = false
+	return not Game.kb_mode
 
 
 ## 按事件记点击, 不轮询按键状态: 快速点一下时按下和松开会落在同一帧, 轮询看不到
@@ -691,6 +739,7 @@ func _rclicked() -> bool:
 
 
 func _draw_ring() -> void:
+	_c.draw_set_transform(Vector2(_R(), 0.0))
 	_img(main(12), Vector2(500, 150))
 	if _ring.sub:
 		_img(main(13), RING_CENTER)
@@ -707,6 +756,7 @@ func _draw_ring() -> void:
 		_img(main(q), p)
 		if lab != "":
 			_text(lab, p + Vector2(11, 22), 20, TEXT_COL if _ring.enabled[k] else GREY_COL)
+	_c.draw_set_transform(Vector2.ZERO)
 
 
 # ---------------- 清单 ----------------
@@ -743,7 +793,8 @@ func guard_list(rows: Array) -> Variant:
 			_gl = {}
 			_band.visible = false
 			return null
-		var m := _c.get_local_mouse_position()
+		var mok := _mouse_ok()
+		var m := _mpos() if mok else Vector2(-1e6, -1e6)
 		for k in 2:
 			if Rect2(440, 150 + 40 * k, 72, 39).has_point(m) and int(_gl.sel) != k:
 				_gl.sel = k
@@ -824,9 +875,10 @@ func _draw_guard_list() -> void:
 			_text(str(Battle.obj(sid).get("name", "")), Vector2(604, 283 + 24 * i), 16)
 
 
-func list(title: String, pages: Array, tabs: int, page := 0) -> Variant:
+## juji = 绝技清单 (0x4586a2): 标题「绝技」在 (x+210, y+10), 选中框左移 5 (0x4588ff); 道具 0x457ec8 / 技能 0x4582a4 标题在 (x+150, y+10) (0x457cc4)
+func list(title: String, pages: Array, tabs: int, page := 0, juji := false) -> Variant:
 	_drop_clicks()
-	_list = {"title": title, "pages": pages, "tabs": tabs, "page": page, "sel": 0, "top": 0}
+	_list = {"title": title, "pages": pages, "tabs": tabs, "page": page, "sel": 0, "top": 0, "juji": juji}
 	if bt.auto_pick():
 		await get_tree().create_timer(0.4).timeout
 		_list = {}
@@ -841,7 +893,7 @@ func list(title: String, pages: Array, tabs: int, page := 0) -> Variant:
 			_list = {}
 			return null
 		var es: Array = _list.pages[_list.page]
-		var m := _c.get_local_mouse_position() - LIST_POS
+		var m := _mpos() - LIST_POS if _mouse_ok() else Vector2(-1e6, -1e6)
 		var hover := -1
 		if m.x >= 0 and m.x < 275 and m.y >= 37:
 			hover = _list.top + int((m.y - 37) / 25)
@@ -889,7 +941,7 @@ func _draw_list() -> void:
 	var title := str(_list.title)
 	if _list.tabs >= 0:
 		title += ["(攻擊)", "(恢復)", "(輔助)"][int(_list.page)] if _list.tabs == 1 else ["(攻击)", "(恢复)", "(辅助)"][int(_list.page)]
-	_text(title.replace("(攻擊)", "(攻击)").replace("(恢復)", "(恢复)").replace("(輔助)", "(辅助)"), o + Vector2(150, 10), 18)
+	_text(title.replace("(攻擊)", "(攻击)").replace("(恢復)", "(恢复)").replace("(輔助)", "(辅助)"), o + Vector2(210 if _list.get("juji", false) else 150, 10), 18)
 	if _list.tabs >= 0:
 		# 页签 9328: 技能 qq0–2 = 0029 第 1/0/2 帧, 物品 qq3–5 = 第 7/6/8 帧; 当前页抬高并放大
 		var frames := [1, 0, 2] if _list.tabs == 0 else [7, 6, 8]
@@ -909,17 +961,18 @@ func _draw_list() -> void:
 		if k >= es.size():
 			break
 		var e: Dictionary = es[k]
+		# 行 y = 清单 y+45+25i (0x457fe3); 文字 16px 画在 (x+20, 行 y) (0x4581a1 / 0x45859f / 0x4589ea), 选中框 (x, 行 y−8, 275×28) alpha 0x64
 		var y := o.y + 45 + 25 * i
 		if k == int(_list.sel):
-			_c.draw_rect(Rect2(o.x, y - 8, 275, 28), Color(1, 1, 1, 100.0 / 255.0))
+			_c.draw_rect(Rect2(o.x - (5 if _list.get("juji", false) else 0), y - 8, 275, 28), Color(1, 1, 1, 100.0 / 255.0))
 		var col := TEXT_COL if e.ok else GREY_COL
-		_text(str(e.name), Vector2(o.x + 20, y - 3), 16, col)
+		_text(str(e.name), Vector2(o.x + 20, y), 16, col)
 		if e.has("ricon"):   # 技能行 (0x4584f9): 命灵体图示 ACT 9004 画在 (x+205, 行y+10), 数字在 x+230
 			if int(e.ricon) >= 0:   # 绝技清单 (0x4586a2) 不画图示
 				_img(tex(MainMenu.ICON3 % int(e.ricon)), Vector2(o.x + 205, y + 10) - MainMenu.ICON3_PC)
-			_text(str(e.right), Vector2(o.x + 230, y - 3), 16, col)
+			_text(str(e.right), Vector2(o.x + 230, y), 16, col)
 		else:
-			_text(str(e.right), Vector2(o.x + 235, y - 3), 16, col)
+			_text(str(e.right), Vector2(o.x + 235, y), 16, col)
 	if es.size() and int(_list.sel) < es.size():
 		# 功能说明和描述合并显示 (原版战斗列表只有描述), 放不下时截掉描述的尾巴
 		var y2 := o.y + 250
@@ -951,11 +1004,12 @@ func pick(pool: Array) -> Variant:
 			target = null
 			return null
 		# 状态 3 的鼠标 (0x44d708): 左键点哪里都确认当前目标 (0x44dd67); 否则滚轮换目标, 滚轮没动才看鼠标指到谁 (0x44f6c8: 清单里第一个命中的)
+		var mok := _mouse_ok()
 		var m := _c.get_local_mouse_position()
-		var click := _clicked()
-		var wheel := _pick_wheel
+		var click := _clicked() if mok else false
+		var wheel := _pick_wheel if mok else 0
 		_pick_wheel = 0
-		if not click and wheel == 0 and m != _pick_mouse:
+		if mok and not click and wheel == 0 and m != _pick_mouse:
 			for i in pool.size():
 				if _unit_hit(pool[i], m):
 					k = i
@@ -998,15 +1052,22 @@ func _unit_hit(u: BattleUnit, m: Vector2) -> bool:
 	return ctr.x > 0 and ctr.x < 800 and ctr.y > 0 and ctr.y < 600 and m.x >= lo.x and m.x <= hi.x and m.y >= lo.y and m.y <= hi.y
 
 
+var _ring_keys: Array = []   # 指令环显示时按下 / 连发 (系统按键重复, 手柄由 Pad 按 0x44efdc 的节奏补) 的方向: 0 上 1 下 2 左 3 右
+
+
 ## 右下按钮: 自动攻击 / 逃跑 (0x451210)
 func _input(e: InputEvent) -> void:
+	if not _ring.is_empty() and e.is_pressed() and not (e is InputEventMouse):
+		for d in 4:
+			if e.is_action(["ui_up", "ui_down", "ui_left", "ui_right"][d]):
+				_ring_keys.append(d)
 	if e is InputEventMouseButton and e.pressed:
 		_lclick = _lclick or e.button_index == MOUSE_BUTTON_LEFT
 		_rclick = _rclick or e.button_index == MOUSE_BUTTON_RIGHT
 	if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_pick_wheel = 1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		var m := _c.get_local_mouse_position()
+		var m := _c.get_local_mouse_position() - Vector2(_R(), 0.0)
 		if not bt.hud_panel:
 			return   # 面板隐藏时按钮的点击处理 (在 0x45104f 里) 也不跑
 		if Rect2(723, 570, 20, 20).has_point(m):
@@ -1015,11 +1076,18 @@ func _input(e: InputEvent) -> void:
 		elif Rect2(746, 570, 20, 20).has_point(m) and not bt.no_escape and escape_shown():
 			want_escape = true
 			get_viewport().set_input_as_handled()
-	elif e is InputEventKey and e.pressed and not e.echo:
+	# 0x44cc2b: 等指令时 (指令环 / 清单 / 选目标) 方向键 (含小键盘 / 手柄十字) 和确认键置键盘模式 [0xafdc4c]
+	# (0x44cd7d / 0x44d034 / 0x44d06f / 0x44d0aa / 0x44cfaf / 0x44d14c); 取消键不置
+	if e.is_pressed() and not e.is_echo() and not (e is InputEventMouse) and (awaiting_input() or not _gl.is_empty()):
+		for act in ["ui_up", "ui_down", "ui_left", "ui_right", "ui_accept"]:
+			if e.is_action(act):
+				Game.kb_mode = true
+	if e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode in [KEY_A, Pad.Y]:
 			auto = not auto
 		elif e.keycode in [KEY_Q, Pad.X] and not bt.no_escape and not _ring.is_empty():   # 逃跑键只在指令环状态 1 / 2 (0x44d0c3)
 			want_escape = true
+			Game.kb_mode = true   # 0x44ee8f → 0x44ef22
 
 
 # ---------------- 飘字 ----------------
@@ -1061,6 +1129,10 @@ func _draw_pop(p: Dictionary) -> void:
 			_c.draw_texture_rect_region(f.tex, Rect2(Vector2(x0 + i * 25.6, y - 32), Vector2(32, 64)),
 				Rect2((c % 8) * 32, (c / 8) * 64, 32, 64), mod)
 		return
+	var ms := _mod_num_style(str(p.kind))
+	if not ms.is_empty():
+		_draw_pop_mod(p, ms, base)
+		return
 	# 飘字类型 0x2459.. = ACT 9305..9310, 各自的 AP 指向数字图第几张 (all_sys.act): 9305→0 9306→1 9307→2 9308→3 9309→5 (金钱, 0x245d) 9310→4
 	var sheet := tex(DIGITS % {"hp": 0, "heal": 1, "mp": 2, "sp": 3, "money": 5}.get(p.kind, 0))
 	if sheet == null:
@@ -1074,6 +1146,83 @@ func _draw_pop(p: Dictionary) -> void:
 		var bounce := maxf(0.0, 8.0 * sin(clampf((t - i * 0.04) / 0.2, 0.0, 1.0) * PI))
 		_c.draw_texture_rect_region(sheet, Rect2(Vector2(x + i * 18.0, y - 12 - bounce), Vector2(24, 24)),
 			Rect2((cell % 5) * 24, (cell / 5) * 24, 24, 24), mod)
+
+
+## 飘字存在多久: 原版 1.2 秒; mod 样式按它的 anim.duration
+func _pop_life(p: Dictionary) -> float:
+	var ms := _mod_num_style(str(p.kind))
+	return float(Mods.tweaks.damage_numbers.anim.duration) if not ms.is_empty() else 1.2
+
+
+## 创意工坊 tweaks.json damage_numbers: 这一类飘字的 mod 样式 (没有 = {}, 照原版图)
+func _mod_num_style(kind: String) -> Dictionary:
+	var dn: Dictionary = Mods.tweaks.get("damage_numbers", {})
+	return dn.kinds.get(kind, {}) if not dn.is_empty() else {}
+
+
+## mod 样式的飘字 (原版没有): 字体或数字图, 每个字依次落笔 (从 scale_from 缩到 1、可带弹跳和随机倾斜), 墨迹底图先晕开,
+## 整串上浮 rise 像素, 最后 fade 秒淡出
+func _draw_pop_mod(p: Dictionary, st: Dictionary, base: Vector2) -> void:
+	var dn: Dictionary = Mods.tweaks.damage_numbers
+	var an: Dictionary = dn.anim
+	var t: float = p.t
+	var life: float = an.duration
+	var a := 1.0 if t < life - an.fade or an.fade <= 0.0 else clampf((life - t) / an.fade, 0.0, 1.0)
+	var y: float = base.y - an.rise * (minf(t / an.rise_time, 1.0) if an.rise_time > 0.0 else 1.0) - float(p.off) * dn.size / 26.0
+	var size: float = dn.size
+	var text: String = st.prefix + str(absi(int(p.n)))
+	var font: Font = dn.font
+	var digits: Texture2D = dn.digits
+	# 每个字的宽 (数字图: 格宽按字高缩放; 前缀只有字体能画)
+	var ws: Array = []
+	var total := 0.0
+	for ch in text:
+		var w := 0.0
+		if font:
+			w = font.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, int(size)).x
+		elif ch >= "0" and ch <= "9":
+			w = digits.get_width() / 10.0 * size / digits.get_height()
+		ws.append(w)
+		total += w
+	total += dn.spacing * maxf(ws.size() - 1, 0)
+	var ctr := Vector2(base.x, y - size * 0.5)
+	if st.splash:
+		var sp: Texture2D = st.splash
+		var k := clampf(t / an.splash_time, 0.0, 1.0) if an.splash_time > 0.0 else 1.0
+		var sw: float = maxf(total, size) * st.splash_scale * (0.6 + 0.4 * k)
+		var sh: float = sw * sp.get_height() / sp.get_width()
+		var sc: Color = st.splash_color
+		_c.draw_texture_rect(sp, Rect2(ctr - Vector2(sw, sh) * 0.5, Vector2(sw, sh)), false, Color(sc, sc.a * a * k))
+	var x := base.x - total * 0.5
+	for i in text.length():
+		var w: float = ws[i]
+		var ti: float = t - i * an.stagger
+		if ti < 0.0:
+			x += w + dn.spacing
+			continue
+		var k := clampf(ti / an.scale_time, 0.0, 1.0) if an.scale_time > 0.0 else 1.0
+		var sc := lerpf(an.scale_from, 1.0, 1.0 - (1.0 - k) * (1.0 - k))
+		var bounce: float = an.bounce * sin(clampf(ti / 0.2, 0.0, 1.0) * PI)
+		var rot := 0.0
+		if an.tilt > 0.0:   # 每个字固定的倾斜 (按单位和位置取, 不会每帧抖)
+			rot = deg_to_rad(an.tilt * (float(absi(hash([p.unit.get_instance_id(), i, p.n])) % 2001) / 1000.0 - 1.0))
+		var c := Vector2(x + w * 0.5, ctr.y - bounce)
+		_c.draw_set_transform(c, rot, Vector2(sc, sc))
+		var ch := text[i]
+		var col: Color = st.color
+		if font:
+			var asc := font.get_ascent(int(size))
+			var desc := font.get_descent(int(size))
+			var o := Vector2(-w * 0.5, (asc - desc) * 0.5)
+			if dn.outline_size > 0:
+				_c.draw_string_outline(font, o, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, int(size), int(dn.outline_size), Color(st.outline_color, st.outline_color.a * a))
+			_c.draw_string(font, o, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, int(size), Color(col, col.a * a))
+		elif w > 0.0:
+			var cw := digits.get_width() / 10.0
+			_c.draw_texture_rect_region(digits, Rect2(Vector2(-w * 0.5, -size * 0.5), Vector2(w, size)),
+				Rect2(int(ch) * cw, 0, cw, digits.get_height()), Color(col, col.a * a))
+		x += w + dn.spacing
+	_c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 # ---------------- 战斗结果 (原版状态机 0x455a54, 每战斗拍执行; 逆向见 development.md 2026-11-12) ----------------
@@ -1315,7 +1464,7 @@ func _draw_result() -> void:
 		"items":
 			_draw_items()
 	if _result.has("fade"):
-		_c.draw_rect(Rect2(0, 0, 800, 600), Color(0, 0, 0, float(_result.fade)))
+		_c.draw_rect(Game.ui_full(), Color(0, 0, 0, float(_result.fade)))   # 宽屏: 整屏
 
 
 ## 战斗结果卡片 (0x455dc1 后半)。原版另有两处不画: 倒下的队员 (档案 +0x48 & 2) 叠 ACT 9012 动作 10 / 11 / 39,

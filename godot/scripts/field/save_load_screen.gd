@@ -46,6 +46,9 @@ var saved := false                   # 这次确实写了档 (神秘果据此扣
 
 
 func _ready() -> void:
+	if State.is_swd4():   # 黑龙: 换成 SaveLoadSwd4 (640×480 版), 本对象只转发 closed / saved
+		_swd4_proxy()
+		return
 	layer = 20
 	_c = Control.new()
 	_c.size = Vector2(800, 600)
@@ -70,6 +73,22 @@ func _ready() -> void:
 				cursor = n - top
 	_first = false
 	_reload()
+
+
+func _swd4_proxy() -> void:
+	set_process(false)
+	set_process_unhandled_input(false)
+	_busy = true
+	var s := SaveLoadSwd4.new()
+	s.mode = mode
+	s.from_title = from_title
+	s.thumb = thumb
+	s.field = field
+	s.closed.connect(func(loaded: bool):
+		saved = s.saved
+		closed.emit(loaded)
+		queue_free())
+	add_child(s)
 
 
 func tex(p: String) -> Texture2D:
@@ -121,7 +140,7 @@ func _process(delta: float) -> void:
 			_close()
 	if not _confirm.is_empty():
 		var m := _mouse()
-		for i in _confirm.opts.size():
+		for i in (0 if Game.kb_mode else _confirm.opts.size()):   # 0x465660: 键盘模式时不看鼠标
 			if _opt_rect(i).has_point(m) and _confirm.sel != i:
 				_confirm.sel = i
 				Game.play_sound(Game.SFX_UI_SELECT)
@@ -155,10 +174,11 @@ func _text(s: String, at: Vector2, size := 16, col := COL) -> void:
 
 
 func _draw() -> void:
-	_c.draw_rect(Rect2(0, 0, 800, 600), Color8(0x1a, 0x1a, 0x1a))
+	_c.draw_rect(Game.ui_full(), Color8(0x1a, 0x1a, 0x1a))
 	_img(BG, Vector2.ZERO)
-	_img(BAR_TOP, Vector2(0, 5))
-	_img(BAR_BOTTOM, Vector2(0, 560))
+	Game.draw_wide_sides(_c, tex(BG))   # 宽屏: 两侧补满, 木纹条铺满 (4:3 原样)
+	Game.draw_wide_bar(_c, tex(BAR_TOP), 5)
+	Game.draw_wide_bar(_c, tex(BAR_BOTTOM), 560)
 	_img(CLOSE % (1 if Rect2(740, 4, 30, 28).has_point(_mouse()) else 0), Vector2(740, 4))
 	_text("存档" if mode == "save" else "读档", Vector2(119, 8), 20, Color8(117, 76, 36))
 	for k in 3:
@@ -378,6 +398,10 @@ func _confirm_slot() -> void:
 
 func _confirm_input(e: InputEvent) -> void:
 	var pick := -1
+	if e is InputEventKey and e.pressed and (e as InputEventKey).keycode in [KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE, KEY_CTRL]:
+		Game.kb_mode = true   # 选项输入 0x465656 (0x465725..0x465896): 方向、键盘确认、键盘取消置键盘模式
+	if e is InputEventMouseButton and Game.kb_mode:
+		return   # 0x465660: 键盘模式时鼠标分支 (左键回答、右键) 不跑
 	if e is InputEventKey and e.pressed:
 		match (e as InputEventKey).keycode:
 			KEY_LEFT, KEY_UP:   # 0x465656: 不循环, 到头也播 0x201
