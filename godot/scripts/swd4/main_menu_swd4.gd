@@ -275,8 +275,30 @@ func _process(delta: float) -> void:
 	_c.queue_redraw()
 
 
+## 按键码 → 实际的键 (校正「按住」用)
+const _K_KEYS := {K_UP: [KEY_UP], K_DOWN: [KEY_DOWN], K_LEFT: [KEY_LEFT], K_RIGHT: [KEY_RIGHT], K_ENTER: [KEY_ENTER, KEY_KP_ENTER],
+	K_SPACE: [KEY_SPACE], K_ESC: [KEY_ESCAPE], K_CTRL: [KEY_CTRL], K_F1: [KEY_F1], 0x98: [KEY_HOME], 0x99: [KEY_END], 0x9a: [KEY_PAGEUP], 0x9b: [KEY_PAGEDOWN]}
+
+
+## 「按住」按实际按键状态校正: 子画面 (存读档、设定…) 开着时放开事件被它吃掉, 菜单收不到, 会以为一直按着。
+## 例: 系统页按 Enter 开存档画面, 放开在存档画面里 → 关掉后 held(Enter) 仍为真, 0x466cb0 的「按住每 3 帧确认」又把存档画面打开, 退不出去
+func _sync_held() -> void:
+	for k in _held.keys():
+		var down := false
+		if k == K_LMB:
+			down = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		elif k == K_RMB:
+			down = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		else:
+			for key in _K_KEYS.get(k, []):
+				down = down or Input.is_key_pressed(key)
+		if not down:
+			_held.erase(k)
+
+
 func _tick() -> void:
 	ticks += 1
+	_sync_held()
 	var m := mouse()
 	_mouse_moved = m != _last_mouse
 	_last_mouse = m

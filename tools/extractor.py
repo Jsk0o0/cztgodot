@@ -192,7 +192,10 @@ STEPS = [
 #   scripts / scene_map / levels (运行时不读, 黑龙后面的步骤也不用)、export_records / export_tianshu (苍之涛的记载 / 天书; 黑龙用下面三个 export_swd4_*)
 # 黑龙自己的提取规则版本: 写进 .steps/version / complete 的是 'swd4-<n>' (和苍之涛的整数不会相同, 游戏按 GameProfiles 的 extract_version 判断);
 #   改黑龙的步骤只加这个, 苍之涛的 VERSION 不动 (苍之涛玩家不用重新提取)
-VERSION_SWD4 = 2   # 2 = ATK 0x06 / 0x07 按粒子系统导出 (墨家拳拳影 3024、普攻火花 3000 等), 招式引用的粒子和外观一起导出
+VERSION_SWD4 = 3   # 2 = ATK 0x06 / 0x07 按粒子系统导出 (墨家拳拳影 3024、普攻火花 3000 等), 招式引用的粒子和外观一起导出
+#                    3 = 敌人死亡爆炸粒子 3007 / 3008 (0x456ae4, swd4/battle_swd4.gd _death_fx)
+# 黑龙旧版本只重做的步骤 (同 PARTIAL): swd4-2 → 只重做特效
+PARTIAL_SWD4 = {'swd4-2': (['effects'], ['effects'])}
 
 
 def _ci(root, *parts):
@@ -249,10 +252,10 @@ def s4_effects(g, o):
     # 招式特效: ATK 脚本里的 effect 全在 battle.json (黑龙没有 skill_catalog 的 preview/skills.json); 逻辑 35 帧/秒。
     # --extra 13 项 / 粒子 3022: 同开发机 out/swd4_survey/ext 的导出 (development.md 2026-11-30「黑龙技能特效补全」;
     #   6039_1 收伏、6513 / 6014 / 6056 见 swd4/battle_swd4.gd; 其余几项和 3022 是更早一次导出留下的, 来源未确认, 照开发机保留)
-    # 粒子 1000 收伏 / 1001 跑步白烟 / 1005 替身 (程序直接建, swd4/battle_swd4.gd)
+    # 粒子 1000 收伏 / 1001 跑步白烟 / 1005 替身 / 3007 爆炸、3008 機關爆炸 (敌人死亡 0x456ae4) (程序直接建, swd4/battle_swd4.gd)
     _mod('effects').main([g, os.path.join(o, 'effects'), '--skills', os.path.join(o, 'game', 'battle.json'),
                           '--extra', '35:231,6006:0,6037:0,6038:0,6039:0-1,6048:0,7104:0,8999:0,9007:1,6513:0,6014:0,6056:0',
-                          '--particles', '1000,1001,1005,3022', '--fps', '35'])
+                          '--particles', '1000,1001,1005,3022,3007,3008', '--fps', '35'])
 
 
 def s4_audio(g, o):
@@ -586,8 +589,9 @@ def main():
         # 提取目录里是另一部游戏的结果: 不删 (默认目录两部游戏不同: extracted / extracted_swd4, 只有手动指错才会到这里)
         emit('FAIL check 提取目录里已经是另一部游戏的素材，请换一个目录：' + out)
         return 1
-    if kind != 'swd4' and old in PARTIAL and not a.force:   # 苍之涛旧版本: 只重做受影响的步骤
-        psteps, pdirs = PARTIAL[old]
+    partial = PARTIAL_SWD4 if kind == 'swd4' else PARTIAL
+    if old in partial and not a.force:   # 旧版本: 只重做受影响的步骤
+        psteps, pdirs = partial[old]
         for s in psteps:
             p = os.path.join(marks, s + '.done')
             if os.path.exists(p):

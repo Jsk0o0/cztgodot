@@ -2834,14 +2834,47 @@ func _check_end() -> void:
 		_finish("lose")
 
 
-## 倒下动作 0x1f (黑龙; 苍之涛 26) 播完再淡出 (淡出 / 死亡特效沿用 Battle._enemy_death 的做法, 黑龙 0x456ae4 的各分支未逐项核对)
+## 爆炸死亡的物件号 (0x456ae4: +0x17b2 = 0xb2 / 0xb8 / 0xe1 / 0xfa / 0xfd / 0xf4 / 0xff / 0x105..0x10f; 踏弩、巨雷、机关屋、金人等)
+const DEATH_BOOM_IDS := [0xb2, 0xb8, 0xe1, 0xfa, 0xfd, 0xf4, 0xff, 0x105, 0x106, 0x107, 0x108, 0x109, 0x10a, 0x10b, 0x10c, 0x10d, 0x10e, 0x10f]
+
+
+## 敌人死亡 (0x456890 → 0x456ae4)。倒下时 (0x45bd24: +0x1834 = 0x35、+0x1874 = 1, 之前 0x45bcfa 清 +0xd4) 起每帧跑一次:
+##  每帧请求倒下动作 0x1f (+0xaa) 并跑动作脚本 0x436d60 (返回 0 只在没有 ACT 数据时, 不是「等播完」)。
+##  1. 单位 +0xb2 (= 播放器 +0x9e, 动作脚本 AP 指令写的「当前显示的模型帧」, 0x4373cc) == 0 时:
+##     物件号 (+0x17b2) 在 DEATH_BOOM_IDS → 粒子 3008「機關爆炸」(0x49b030, (x, y + 80, z + 50)) + 音效 0x2e4;
+##     子类 (+0xe1c = 记录 +0xac) == 0x76 → 粒子 3007「爆炸」同位置 + 音效 0x2e4; 两条各自把 alpha (+0x18a0) 设成 0xfe; 淡出模式 +0x189d = 4。
+##     这些怪物 (以及其它怪物) 的倒下动作 0x1f 都是 AP0, AP1, …, AP(n−1), 2O (逐个核对过 ACT 数据), 帧 0 只在动作第一帧 → 爆炸在倒下一开始放一次。
+##  2. 单位 +0xd4 & 1 (= 播放器 +0xc0 bit0, 动作脚本读到 2O「动作结束」时置位, 0x4371e9) 为 0 → 本帧结束 (等倒下动作播完)。
+##  3. 播完后 alpha 仍是 0xff (没爆炸) → ACT 6038 动作 0 (0x4c0550, 位置 = 单位位置 +0x1698, 朝向 +0x16a4), 然后按 +0x189d 淡出。
+## 特效 / 粒子放进各自链表播完自删, 不随单位淡出删掉
+func _death_boom(t: BattleUnit) -> bool:
+	var at := to_world(t.pos() + Vector3(0, 80, 50))
+	var boom := false
+	if t.id in DEATH_BOOM_IDS:
+		Game.play_sound(0x2e4)
+		Fx.spawn_particles(world_node(), 3008, at, cam3d())
+		boom = true
+	if int(t.rec.get("sub", 0)) == 0x76:
+		Game.play_sound(0x2e4)
+		Fx.spawn_particles(world_node(), 3007, at, cam3d())
+		boom = true
+	return boom
+
+
+## 倒下动作 0x1f (黑龙; 苍之涛 26): 开始那帧判爆炸 → 播完 (读到 2O) → 没爆炸放 6038 → 淡出
+## (淡出沿用 Battle._enemy_death 的每帧 −5; +0x189d 各模式的步长 / 混合方式未逐项接)
 func _enemy_death(t: BattleUnit) -> void:
 	var a := t.actor
+	if not is_instance_valid(a):
+		return
+	var boom := _death_boom(t)
 	while is_instance_valid(a) and a.pose == DOWN_POSE and a.pose_tick < a.pose_len - 1:
 		await get_tree().process_frame
 	if not is_instance_valid(a):
 		return
-	var fx := _death_fx(t)
+	if not boom:
+		_fx_at("6038_0", t.pos(), a.facing)
+	var fx: Node = null
 	var alpha := 255
 	var acc := 0.0
 	while alpha > 5:

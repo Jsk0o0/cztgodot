@@ -1961,9 +1961,10 @@ var swim := {}   # 给 HUD 画: sub, value, t (子状态内的帧数)
 ##   2 (开始 / F1 重置): 清消息, 音效 0x275, 记开始时间 (真实时间), 音乐 199; 洗牌 for i: r = rand(100+i) % 12 交换格 i / r;
 ##     再给每格的图块随机朝向 rand(40) & 3; 光标 0 → 3
 ##   3: 计时 (秒, 没有时限); 左键 / 确认后判定胜利 = 每格 i 都是图块 i 且朝向 0 → 光标 −1, 音效 0x210, 「挑战成功！！」(400,250) → 4
-##   4: ≤ 20 秒置旗标 3336, 否则 3337 → 5..0x3f 显示最终时间 59 帧 → 0x40 战斗结算结束 (F2 放弃直接到 0x40, 不置旗标)
+##   4: ≤ 20 秒置旗标 3336, 否则 3337 (这里放宽成 PUZZLE_FAST_SECS = 60 秒, 用户要求, 非原版) → 5..0x3f 显示最终时间 59 帧 → 0x40 战斗结算结束 (F2 放弃直接到 0x40, 不置旗标)
 ## 原版的缺陷: 拿着图块按 F1 时洗牌会把「空」也洗进去并越界写旋转值; 这里跳过空格的旋转值 (不越界), 手上的图块保留
 var puzzle := {}
+const PUZZLE_FAST_SECS := 60   # 拼图「快速完成」线: 原版 20 秒 (0x453a5e), 用户要求改成 60 秒
 
 
 func _puzzle_start() -> void:
@@ -2015,7 +2016,7 @@ func _puzzle_tick() -> void:
 			z.secs = (Time.get_ticks_msec() - int(z.t0)) / 1000
 		4:
 			z.secs = (Time.get_ticks_msec() - int(z.t0)) / 1000
-			State.set_flag(3336 if int(z.secs) <= 20 else 3337)
+			State.set_flag(3336 if int(z.secs) <= PUZZLE_FAST_SECS else 3337)
 			z.sub = 5
 		0x40:
 			puzzle = {}
