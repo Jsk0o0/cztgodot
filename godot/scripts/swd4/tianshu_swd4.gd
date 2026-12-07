@@ -131,6 +131,12 @@ func _ready() -> void:
 	layer = 9   # 事件对白层 (10) 在上面: 天书里跑的教学事件 70 / 76 的对白要盖在天书画面上
 	menu.visible = false
 	menu.process_mode = Node.PROCESS_MODE_DISABLED
+	# 原版天书盖满整个画面; 宽屏时两侧多出来的地方垫黑, 不露出后面地图的小地图 / 罗盘 (全屏色块由 Game._fit_layer 往两侧补满)
+	var blk := ColorRect.new()
+	blk.color = Color.BLACK
+	blk.set_anchors_preset(Control.PRESET_FULL_RECT)
+	blk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(blk)
 	_build_world()
 	_c = Control.new()
 	_c.size = Game.ui_size()
@@ -258,6 +264,7 @@ func _build_world() -> void:
 	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_view.stretch_mode = TextureRect.STRETCH_SCALE
 	_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_view.set_meta("ui_fit_inner", true)   # 3D 画面只有界面大小 (640×480), 跟界面一起居中; 不标的话宽屏时整层不偏移、贴在左边
 	_view.size = Game.ui_size()
 	add_child(_view)
 	_load_tris(str(info.get("wld", "")))
@@ -288,6 +295,7 @@ func _build_overlay() -> void:
 	_ov_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_ov_view.stretch_mode = TextureRect.STRETCH_SCALE
 	_ov_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ov_view.set_meta("ui_fit_inner", true)   # 3D 画面只有界面大小 (640×480), 跟界面一起居中; 不标的话宽屏时整层不偏移、贴在左边
 	_ov_view.size = Game.ui_size()
 	add_child(_ov_view)
 

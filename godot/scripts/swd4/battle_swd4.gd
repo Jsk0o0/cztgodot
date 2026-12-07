@@ -1001,6 +1001,11 @@ func _targets_for(u: BattleUnit, r: Dictionary) -> Array:
 		# [0x969420]: 16 个单位都能选, 除了自己; 攻击类 (flags & 0x80) 不能选我方非客串
 		var atk := int(r.get("flags", 0)) & 0x80 != 0
 		pool = units.filter(func(x): return x and x.actor and not x.absent and not x.sw_frozen and x != u and not (x.dead and not x.party) and not (atk and x.party and not x.guest))
+		if not party_side:
+			# 初始光标 (0x476a5a–0x476aec): x7d5[0] ≠ 1 时停在敌方 —— 从记住的序号 [0x969c44] 起第一个活着的敌人 (记忆未实现, 按 0)。
+			# 以前候选按单位顺序我方在前, 光标先停在客串队友身上, 自动 / 脚本战斗直接取第一个 → 初阳温火 / 寒冰蚀骨打到师姐 (玩家反馈)
+			var foes := pool.filter(func(x): return not x.party)
+			pool = foes + pool.filter(func(x): return x.party)
 	else:
 		pool = pool_party if party_side else pool_foe
 	if pool.is_empty():

@@ -192,10 +192,11 @@ STEPS = [
 #   scripts / scene_map / levels (运行时不读, 黑龙后面的步骤也不用)、export_records / export_tianshu (苍之涛的记载 / 天书; 黑龙用下面三个 export_swd4_*)
 # 黑龙自己的提取规则版本: 写进 .steps/version / complete 的是 'swd4-<n>' (和苍之涛的整数不会相同, 游戏按 GameProfiles 的 extract_version 判断);
 #   改黑龙的步骤只加这个, 苍之涛的 VERSION 不动 (苍之涛玩家不用重新提取)
-VERSION_SWD4 = 3   # 2 = ATK 0x06 / 0x07 按粒子系统导出 (墨家拳拳影 3024、普攻火花 3000 等), 招式引用的粒子和外观一起导出
+VERSION_SWD4 = 4   # 2 = ATK 0x06 / 0x07 按粒子系统导出 (墨家拳拳影 3024、普攻火花 3000 等), 招式引用的粒子和外观一起导出
 #                    3 = 敌人死亡爆炸粒子 3007 / 3008 (0x456ae4, swd4/battle_swd4.gd _death_fx)
-# 黑龙旧版本只重做的步骤 (同 PARTIAL): swd4-2 → 只重做特效
-PARTIAL_SWD4 = {'swd4-2': (['effects'], ['effects'])}
+#                    4 = 事件 7980–8000 (Talks3 上限以前按苍之涛写死 7979): 天书茅屋、墨家大寨→无名山丘迷宫的入口事件
+# 黑龙旧版本只重做的步骤 (同 PARTIAL): swd4-2 → 特效 + 游戏数据, swd4-3 → 游戏数据
+PARTIAL_SWD4 = {'swd4-2': (['effects', 'game'], ['effects']), 'swd4-3': (['game'], [])}   # swd4-3 → 只重跑游戏数据 (覆盖写事件 JSON, 不删目录)
 
 
 def _ci(root, *parts):
