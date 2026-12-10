@@ -406,11 +406,15 @@ func _exec(ins: Array) -> void:
 			var ac3 := _actor(int(a[0]))
 			if ac3:
 				ac3.flags &= ~0x8
+			elif State.is_swd4():
+				field.rec_flag(int(a[0]), 0x8, false)   # 黑龙 0x40ce7b: 不在场只改常驻表 +0x16 (0x4955e0(id, 8, 0)); 例 事件 240 把姬良搬到古墓 13004 后清 0x8
 		"set_actor_flag3":   # 0x25: 置角色标志 0x8 (不画模型, 0x477fda), 同时释放角色身上的特效
 			var af := _actor(int(a[0]))
 			if af:
 				af.flags |= 0x8
 				af.clear_er()   # 0x40667b → 0x46e16a
+			elif State.is_swd4():
+				field.rec_flag(int(a[0]), 0x8, true)   # 黑龙 0x40cd7c: 不在场只改常驻表 (0x4955e0(id, 8, 1))
 			field.clear_actor_anis(int(a[0]))
 		"set_collision":   # 0x2d (0x406a11, 逆向确认): w = 0 → 置 0x40 (移动不贴地面、不查阻挡, 0x468a89), 否则清 0x40
 			# (另把网格格子中心记进实例, 只在事件框触发时用到; 格子占用表从没写入过, 是死代码)

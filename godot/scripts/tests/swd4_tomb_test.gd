@@ -41,6 +41,9 @@ func _run() -> void:
 	for e in evs:
 		if e == 2220:
 			f.player.set_game_pos(Vector3(10450, 1100, 18058))
+		elif OS.get_cmdline_user_args().has("--near") and f.actors.get(e):
+			var tg = f.actors.get(e)
+			f.player.set_game_pos(tg.gpos + Vector3(0, 0, -150))   # if_near_actor_goto 200 以内
 		var done := [false]
 		var t0 := Time.get_ticks_msec()
 		(func(): await f.run_event(e, 0xff01); done[0] = true).call()
@@ -58,6 +61,23 @@ func _run() -> void:
 			var ac = f.actors.get(id)
 			if ac:
 				print("TOMB actor %d pose=%d pos=%s hidden=%s" % [id, ac.pose, str(ac.gpos.round()), ac.hidden])
+		if OS.get_cmdline_user_args().has("--boxes"):
+			for id in [2215, 2216, 8122, 8123]:
+				var bx = f.actors.get(id)
+				if bx:
+					print("TOMB box %d pose=%d flags=0x%x hidden=%s box=%s" % [id, bx.pose, bx.flags, bx.hidden, str(f.actor_box(bx).map(func(v): return roundi(v)))])
+		if OS.get_cmdline_user_args().has("--near"):
+			await get_tree().create_timer(0.5).timeout
+			var hit := []
+			for c in f.actors.values():
+				if c != f.player and c.id <= 0xff00 and not c.hidden and not c.flags & 0x5 and f.box_overlap(f.actor_box(f.player), f.actor_box(c)):
+					hit.append("%d(动作 %d)" % [c.id, c.pose])
+			_ok(hit.is_empty(), "事件 %d 后主角没被困在角色盒子里 %s" % [e, str(hit)])
+		if e in [2219, 2220]:
+			await get_tree().create_timer(0.5).timeout
+			var btn = f.actors.get(e)
+			# 原版路径走完下一拍还原动作 (0x4afec5): 按钮沉下去后仍是 3 号按钮, 不会变成 0 号 (博浪沙投石机)
+			_ok(btn != null and btn.pose == 3, "石按钮 %d 下沉后仍是 3 号动作 (现在 %d)" % [e, btn.pose if btn else -1])
 		_shot("ev%d_end" % e)
 	_end()
 

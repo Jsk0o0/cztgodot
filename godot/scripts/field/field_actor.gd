@@ -600,6 +600,12 @@ func _path_done_swd4() -> void:
 		return
 	flags &= ~0x200000
 	flags |= 0x20   # 0x494aff: 路径走完, ACT 交回逻辑循环每 tick 推进
+	# 路径走完 0x494a05: +0x174 = 当前动作 +0x296 (标志 0x20 时为结束动作), +0x296 = 0, 这一拍不调 ACT 0x436d60, 画面不变。
+	# 下一逻辑拍 0x4afec5 (同一拍里在事件 0x417ed0、路径 0x494990 之前): +0x174 ≠ 0 且无 +0x1a4 & 0x80000000 → +0x296 = +0x174, 再推进 ACT,
+	# 动作原样保留。跳过还原的: 标志 0x1 (0x4afb74) / 0x4000 (0x4afebf, 可对话 NPC) / 0x80000000 → 0 号生效 = 站立。
+	# 例: 韩国古墓 13007 石按钮 2219/2220 (ACT 31 动作 3, 标志 0x8E0) 下沉 100 后仍是按钮; 0 号是博浪沙投石机。主角不在此列 (操控代码 0x4ada81 另管 +0x174)
+	if not is_player and pose != 0 and not flags & (0x1 | 0x4000 | 0x80000000):
+		_idle_next = false
 	if has_meta("path_cam"):   # 路径标志 2 (0xab): 只在路径进行中每帧设注视点 (0x49515e), 走完就不再跟
 		remove_meta("path_cam")
 		if field.cam and field.cam.follow == self:

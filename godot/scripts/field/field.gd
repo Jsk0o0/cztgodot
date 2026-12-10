@@ -1074,6 +1074,8 @@ func _save_actors() -> void:
 		r.facing = a.facing
 		r.hidden = a.hidden
 		r.event = a.event_id
+		if State.is_swd4():
+			r.flags = a.flags & 0xffff   # 黑龙换图 0x495360 → 0x495220: 场上角色 (编号 ≤ 0xff00) 标志低 16 位写回常驻表 +0x16 (在场时 0x25/0x26 等只改实例)
 
 
 func _load_map(mid: int, ld: Loading = null) -> void:
@@ -1472,7 +1474,7 @@ func place_actor_map(id: int, mid: int, pos: Vector3) -> void:
 			# 例: 木工房出口事件 7206 把神秘兔子 2461 (记录在地图 13031, ACT 62, 隐藏) 搬到木工房再 show_actor
 			var br: Dictionary = base_recs.get(id, {})
 			a = _spawn(id, int(rec.get("act", br.get("act", id))))
-			a.flags = int(br.get("flags", 0x2000))
+			a.flags = int(rec.get("flags", br.get("flags", 0x2000)))   # 0x4071c0: 标志取常驻表 +0x16 (事件改过的在 rec.flags)
 			a.event_id = int(rec.get("event", br.get("event", 0)))
 			a.set_facing(float(rec.get("facing", br.get("facing", 0))))
 			a.set_hidden(bool(rec.get("hidden", int(br.get("flags", 0)) & 0x1)))
