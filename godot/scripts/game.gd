@@ -549,7 +549,7 @@ func data_ready() -> bool:
 
 
 ## 游戏版本 (自动更新比较 BUILD; tools/release.py 从这里读): 每次发布 BUILD 加 1, VERSION 是给人看的
-const BUILD := 39
+const BUILD := 40
 const VERSION := "0.1.38"
 
 
