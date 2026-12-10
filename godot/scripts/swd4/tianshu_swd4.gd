@@ -860,6 +860,8 @@ static func key_code(e: InputEventKey) -> int:
 			return K_PGUP
 		KEY_PAGEDOWN:
 			return K_PGDN
+		KEY_F1:
+			return 0x8a   # F1: 生产页切换说明 (tianshu_shop_swd4.gd 读 0x8a; 以前这里漏了, 按了没反应 —— PR #16 反馈)
 	return -1
 
 

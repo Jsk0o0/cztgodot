@@ -1975,10 +1975,12 @@ func start_battle(bf: int, story := false) -> void:
 		b.viewer = sv
 		b.add_child.call_deferred(sv)
 	b.story = story   # 事件 start_battle 开的是剧情战 ([0x9253d4]=1, 0x409af5): 禁收化
-	b.setup(bf, self)
-	add_child(b)
+	# 开战前的值要在 add_child 之前记: add_child 同步跑战斗 _ready, 开场招式脚本会当场改 8051,
+	# 之后再读就是被战斗改过的值, 战后照它还原会把地图一直冻住 (PR #16 反馈: 战后爬绳梯中段定格)
 	var f8051 := State.test_flag(8051)   # 战斗招式脚本也改 8051 (战斗压暗); 战后还原, 免得残留把地图冻住 (update_freeze)
 	var in_event := State.test_flag(8080)   # 0x43fca6: 战斗中清掉, 不然剧情战里没有光标; 结束恢复 (0x440739)
+	b.setup(bf, self)
+	add_child(b)
 	State.set_flag(8080, false)
 	var r: String = await b.finished
 	State.set_flag(8051, f8051)

@@ -756,12 +756,14 @@ func list(title: String, pages: Array, tabs: int, page := 0, juji := false) -> V
 		var ok := click and hover >= 0
 		var cancel := rclick
 		for e in evs:
+			# 清单 = 通用列表控件 0xa32688: 打开时 ([0x969274] & 0x40000000) 按键处理 0x471f5f 每帧调 0x48e630, 滚轮 = ↑↓,
+			# 不看键盘模式 (PR #16 反馈: 战斗清单滚轮不翻页)
 			match e[0]:
-				"down":
+				"down", "wheel_down":
 					if int(_list.sel) < es.size() - 1:
 						_list.sel = int(_list.sel) + 1
 						Game.play_sound(0x12e)
-				"up":
+				"up", "wheel_up":
 					if int(_list.sel) > 0:
 						_list.sel = int(_list.sel) - 1
 						Game.play_sound(0x12e)
@@ -1035,7 +1037,7 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed:
 		_lclick = _lclick or e.button_index == MOUSE_BUTTON_LEFT
 		_rclick = _rclick or e.button_index == MOUSE_BUTTON_RIGHT
-		if Game.kb_mode and e.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		if Game.kb_mode and _list.is_empty() and e.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
 			return   # 滚轮在鼠标处理 0x472580 里: 键盘模式 [0xb3dd34] 时整段跳过 (左 / 右键按下才清, 见 _mouse_ok)
 		if e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_ev.append(["wheel_down", false])
