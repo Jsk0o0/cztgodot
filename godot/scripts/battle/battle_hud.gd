@@ -70,7 +70,7 @@ const BUFF_ICON := {"atk": 0, "matk": 2, "def": 4, "mdef": 6, "spd": 8}
 
 var bt: Node                     # Battle
 var auto := false                # 自动攻击
-var want_escape := false         # 按了逃跑按钮 (下一个我方回合执行)
+var want_escape := false         # 按了逃跑 (指令环 / 清单立刻收掉, 由 battle 当场执行)
 var target: BattleUnit           # 左上角显示的目标
 var cursor_unit: BattleUnit      # 选目标时的游标
 var _c: Control
@@ -636,6 +636,9 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 		if bt.auto_pick():   # 等指令时按了自动 (用户反馈: 原版点一下当前这回合就自动普攻; 0x4505c8 开自动时若正在等指令, 立刻收掉指令环): 退回, 由自动重新选
 			_ring = {}
 			return -1
+		if want_escape:   # 按了逃跑 (Q / R 0x44d0c3, 点图标 0x4512f2): 原版当场执行 0x44ee8f (收指令环 [0x92522c] = 0), 不等下一回合
+			_ring = {}
+			return -1
 		_ring.t += get_process_delta_time()
 		var mok := _mouse_ok()
 		var r := _ring_hit() if mok else -1
@@ -892,6 +895,9 @@ func list(title: String, pages: Array, tabs: int, page := 0, juji := false) -> V
 		if bt.auto_pick():   # 中途按了自动: 退回指令环, 由自动战斗重新选
 			_list = {}
 			return null
+		if want_escape:   # 点了逃跑图标: 原版当场执行 (0x4512f2 → 0x44ee8f), 收掉清单
+			_list = {}
+			return null
 		var es: Array = _list.pages[_list.page]
 		var m := _mpos() - LIST_POS if _mouse_ok() else Vector2(-1e6, -1e6)
 		var hover := -1
@@ -1085,7 +1091,7 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode in [KEY_A, Pad.Y]:
 			auto = not auto
-		elif e.keycode in [KEY_Q, Pad.X] and not bt.no_escape and not _ring.is_empty():   # 逃跑键只在指令环状态 1 / 2 (0x44d0c3)
+		elif e.keycode in [KEY_Q, KEY_R, Pad.X] and not bt.no_escape and not _ring.is_empty():   # 逃跑键 0x71 Q / 0x72 R, 只在指令环状态 1 / 2 (0x44d0c3)
 			want_escape = true
 			Game.kb_mode = true   # 0x44ee8f → 0x44ef22
 

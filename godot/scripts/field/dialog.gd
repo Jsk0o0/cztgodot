@@ -368,7 +368,10 @@ func _choose(actor: int, k: int) -> void:
 func item_name(id: int) -> String:
 	if field and field.names.items.has(str(id)):
 		return str(field.names.items[str(id)])
-	return str(id)
+	# 物品名就是 ObjDATA 记录的名字 (names.items 也是从 ObjDATA 导出的); 黑龙提取时没有 objdata.json,
+	# names.items 为空, 改读 battle.json 的同一份记录 (PR #16 反馈: 宝箱只显示编号)
+	var nm := str(Battle.obj(id).get("name", ""))
+	return nm if nm != "" else str(id)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -424,8 +427,15 @@ class TalkWindow:
 		for ln in lines:
 			inner_w = maxf(inner_w, _line_width(ln, cw))
 		var lh := 20 + line_gap
-		if flags & 0x2000 and w == 0:
+		if flags & 0x2000 and w == 0 and not (units and _units_over_head()):
 			wsize = Vector2(maxf(inner_w + 30, 60), maxf(lines.size() * lh + 20, 40))
+		elif units and w == 0 and _units_over_head() and lines.size():
+			# 0x48f0b0: 第一行字节数 n (全角 2、半角 1) → 宽 = n/2 × 字宽 + (n 为奇数时 10) + 边距
+			var nb := 0
+			for c in lines[0]:
+				nb += 2 if str(c[0]).unicode_at(0) >= 0x80 else 1
+			var rows2 := h if h > 0 else float(lines.size())
+			wsize = Vector2((nb / 2) * cw + (nb % 2) * 10 + 30, rows2 * lh + (20 if rows2 > 1 else 15))
 		elif units:
 			var cols := w if w > 0 else ceilf(inner_w / cw)
 			var rows := h if h > 0 else float(lines.size())
@@ -472,7 +482,7 @@ class TalkWindow:
 		var col: Color = Dialog.palette(0)
 		var speed := 3
 		var max_w := 1e9
-		if flags & 0x2000 and w == 0:
+		if flags & 0x2000 and w == 0 and not (units and _units_over_head()):
 			max_w = 10 * cw if text.length() > 10 else 1e9
 		elif units and w > 0:
 			max_w = w * cw
@@ -534,6 +544,11 @@ class TalkWindow:
 		while lines.size() > 1 and lines[-1].is_empty():
 			lines.pop_back()
 		return lines
+
+	## 黑龙: 0x4000 时宽高按 0x4000 规则定, 不套头顶小泡的 10 字换行 (见 game_profiles 的 units_over_head; PR #16 反馈:
+	## 问句和选项同一行、句尾带空格的选择题被拆出一个空白页, 选项点了没反应)
+	func _units_over_head() -> bool:
+		return bool(Dialog.st("units_over_head", false))
 
 	func _char_w(ch: String, cw: int) -> float:
 		# ui_re.md §2: 全角前进 20 + 字距, 半角前进 10 + 字距 (以前半角写成全角的一半)

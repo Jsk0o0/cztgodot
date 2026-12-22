@@ -31,7 +31,7 @@ const LIST := [
 		"paths_section": "paths_swd4",
 		"original_exe": "SWD4.exe",   # 验证正版 (Game.check_game_dir): 有这个程序 + 下面的资源文件夹 (不分大小写)
 		"original_dirs": ["Act", "Map", "Model", "Music", "Tex", "Video"],
-		"extract_version": "swd4-2",   # 本机提取规则版本, 同 tools/extractor.py 的 'swd4-%d' % VERSION_SWD4 (苍之涛的 Game.EXTRACT_VERSION 不跟着改)
+		"extract_version": "swd4-4",   # 本机提取规则版本, 同 tools/extractor.py 的 'swd4-%d' % VERSION_SWD4 (苍之涛的 Game.EXTRACT_VERSION 不跟着改)
 		"screen": [640, 480],   # 原版分辨率 640×480 (标题 / 存档 / 对白等界面坐标都按它; 0x86 set_camera_fov 视口 640×480)
 		"ready": true,
 		"features": ["npc_ai", "battle", "faces", "tex_swaps", "mods"],   # 已按黑龙逆向: 地图 NPC AI (0x4011a0); 战斗 (BattleSwd4, 0x4505f0 起); 表情 (0x4142f9 / 0x496d13); 换贴图 (0x408c20 / 0x496bb2); mods 创意工坊 (黑龙专用数据见 ModSwd4, user://swd4/mods, 设置节 [mods_swd4])
@@ -68,6 +68,9 @@ const LIST := [
 			"caption": "plate",        # 名字栏: ACT 9002 动作 9 名牌拉伸到 (−15, −34), (字节数×9+20, 40), 染 alpha 150; 名字在 (0, −22) (0x48bb8b → 0x48f470)
 			"snd_move": 0x12e, "snd_cancel": 0x130,   # 选项输入 0x48d380
 			"cancel_lock_on": 1,       # 取消 = 选第 0 项并确认的条件: [0xa35bb8] == 1 (0x48d6cc); 苍之涛 [0x9f2e90] == 0
+			# 0x4000 (宽高以字/行计) 优先于 0x2000 (头顶锚定): 建窗口 0x48c6f3 先按 0x4000 定宽高, 宽 0 时 0x48f0b0 量第一行字节数
+			# (不算 % 控制码和选项后的「.」, 句尾空格算); 0x2000 只管锚定 (0x48c81e)。苍之涛没有这段 (未逆向), 仍按旧规则
+			"units_over_head": true,
 		},
 	},
 ]

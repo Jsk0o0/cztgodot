@@ -44,14 +44,18 @@ func _ready() -> void:
 	State.set_flag(8060, true)
 	if Game.cursor:
 		Game.cursor.set_state(9001, 9)
-	var back := CanvasLayer.new()
-	back.layer = 0
-	add_child(back)
+	# 背景图单独一层: 和 3D 画面同层时, 宽屏居中 (Game._fit_layer) 把整层当 3D 层不偏移, 背景就贴在左边、右侧一块黑 (玩家反馈)
+	var bgl := CanvasLayer.new()
+	bgl.layer = -1
+	add_child(bgl)
 	var bgc := Control.new()
 	bgc.size = Game.ui_size()
 	bgc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bgc.draw.connect(func(): if _bg: bgc.draw_texture(_bg, Vector2.ZERO))
-	back.add_child(bgc)
+	bgl.add_child(bgc)
+	var back := CanvasLayer.new()
+	back.layer = 0
+	add_child(back)
 	_build_3d(back)
 	var top := CanvasLayer.new()
 	top.layer = 2

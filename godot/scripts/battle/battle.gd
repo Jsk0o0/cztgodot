@@ -722,6 +722,7 @@ func _release_chant(u: BattleUnit) -> void:
 			if ts.is_empty():
 				ts = u.chant_targets.slice(0, 1)
 	_message(str(r.get("name", "")))
+	_combo_mark()   # 吟咒放出 (0x439fd5 → 状态 0xa)
 	await _run_atk(u, ts, r, u.chant_atk, false)
 
 
@@ -782,6 +783,7 @@ func _take_turn(u: BattleUnit) -> void:
 	active = u
 	u.defending = false
 	u.actions_taken += 1
+	_combo_rec = -2
 	if viewer:
 		u.gauge = 0   # 技能观看器: 谁都不自己行动
 	elif skill_testing:
@@ -803,9 +805,58 @@ func _take_turn(u: BattleUnit) -> void:
 	_cur_target = null
 	_guards_hide()
 	hud_panel = true   # 0x4413da: 行动结束
+	if _combo_rec != -2:
+		_combo_step(u, _combo_rec)
+	await _combo_fire(u)   # 0x4413ef
 	_check_end()
 	active = null
 	acting = false
+
+
+# ---------------- 大山现形连招 (0x439c59 / 0x439cd3, 逆向确认) ----------------
+
+## 单位每次进出招状态 (0x431aa3 的状态 1 攻击 / 3 防御 / 6–13 技能类 / 14 物品 / 15–29 法宝 / 0x11 / 0x20) 都用这次的记录号推进 +0x1b7c:
+## 0 →(魑魅拳 6701) 1 →(飞奔腿 6717) 2 →(魍魉足 6705) 3 →(阎罗指 6707) 4 →(凝神定心 6715) 5; 不是下一招就回 0。
+## 逃跑失败 (0x4421c3 → 状态 0)、不能行动的回合不进这些状态, 不动计数 (_combo_rec 保持 −2)。
+## 这里在行动结束时按本次行动的记录号推一次 (原版在行动开始时推, 触发检查在行动结束, 次序等价)
+const COMBO_SEQ := [6701, 6717, 6705, 6707, 6715]
+const COMBO_SKILL := 6721   # 大山现形 (0x1a41)
+var _combo_rec := -2        # 本次行动的记录号; −1 = 进了出招状态但不是技能记录 (攻击 / 防御 / 物品 …); −2 = 没进出招状态
+
+
+func _combo_mark(id := -1) -> void:
+	if _combo_rec == -2 or id >= 0:
+		_combo_rec = id
+
+
+func _combo_step(u: BattleUnit, id: int) -> void:
+	u.combo = u.combo + 1 if u.combo < COMBO_SEQ.size() and id == COMBO_SEQ[u.combo] else 0
+
+
+## 行动结束 (0x4413ef → 0x439cd3): 行动者 +0x1b7c ≥ 5 → 清 0; 收集活着的敌人 (单位 6.. 里不带 0x10、没倒下的), 一个都没有就不放;
+## 否则把大山现形记录装进行动者、进状态 0xa (提示招式名, 不扣消耗: 扣消耗的 0x4346e5 只在玩家指令路径 0x450554 上) 并对这些敌人放招 (0x446e0d)。
+## 桓远之 (队员记录 0xbce688 = 0xbcda90 + 0x5fc·2) 的技能表里还没有大山现形 → 加进去, 提示「%s学到法术【%s】」(400, 400) 盖掉招式名
+func _combo_fire(u: BattleUnit) -> void:
+	if u.combo < COMBO_SEQ.size():
+		return
+	u.combo = 0
+	var ts := alive(false)
+	if ts.is_empty():
+		return
+	var r := obj(COMBO_SKILL)
+	var learned: Array = State.skills.get(3, [])
+	var msg := str(r.get("name", ""))
+	var y := 80.0
+	if not learned.has(COMBO_SKILL):
+		learned.append(COMBO_SKILL)
+		State.skills[3] = learned
+		msg = "%s学到法术【%s】" % [str(obj(3).get("name", "")), msg]
+		y = 400.0
+	if u.party and int(r.get("sub", 0)) in PANEL_HIDE_SUBS:
+		hud_panel = false
+	_message(msg, y)
+	await _run_atk(u, ts, r, int(r.get("atk_id", 0)), false)
+	hud_panel = true
 
 
 # ---------------- 我方指令 ----------------
@@ -952,14 +1003,21 @@ func _player_turn_body(u: BattleUnit) -> void:
 	for fa in OS.get_cmdline_user_args():   # 调试: --force-cmd=artifact:ID 直接用法宝 (不看装备)
 		if fa.begins_with("--force-cmd=artifact:") and not dead and u.member == (int(fa.get_slice(":", 2)) if fa.get_slice_count(":") > 2 else 1):   # …:ID[:队员]
 			if await _use_artifact(u, int(fa.get_slice(":", 1))):
+				_combo_mark()
 				return
 	if m == 3 and not dead:   # 调试: --force-cmd=capture / summon 让桓远之直接收化 / 召护驾
 		for fa in OS.get_cmdline_user_args():
 			if fa == "--force-cmd=capture" and await _capture(u):
+				_combo_mark()
 				return
 			if fa == "--force-cmd=summon" and await _summon(u):
+				_combo_mark()
 				return
 	while true:
+		if hud.want_escape:   # 选指令中途按了逃跑: 原版当场执行 (0x44ee8f), 以前要等到下一个我方回合才逃, 玩家看着像「打着打着突然退出战斗」
+			hud.want_escape = false
+			await _try_escape(u)
+			return
 		if hud.auto and not Game.demo and not test_auto() and not u.dead:   # 选指令中途按了自动 (指令环 / 清单 / 选目标都会退回这里)
 			await _player_auto(u)
 			return
@@ -988,10 +1046,12 @@ func _player_turn_body(u: BattleUnit) -> void:
 					continue
 				if m == 3 and c2 == 2:
 					if await _capture(u):
+						_combo_mark()
 						return
 					continue
 				if m == 3 and c2 == 3:
 					if await _summon(u):
+						_combo_mark()
 						return
 					continue
 				var subs: Array = SKILL_SUBS[c2]
@@ -1006,6 +1066,7 @@ func _player_turn_body(u: BattleUnit) -> void:
 				if ts == null:
 					continue
 				_pay(u, r)
+				_combo_mark(int(sk))
 				await _do_action(u, r, ts if ts is Array else [ts])
 				return
 			3:
@@ -1017,6 +1078,7 @@ func _player_turn_body(u: BattleUnit) -> void:
 					continue
 				if c3 >= 2:
 					if await _use_artifact(u, int(fb[c3 - 2])):
+						_combo_mark()
 						return
 					continue
 				var pages2: Array = []
@@ -1961,9 +2023,10 @@ var swim := {}   # 给 HUD 画: sub, value, t (子状态内的帧数)
 ##   2 (开始 / F1 重置): 清消息, 音效 0x275, 记开始时间 (真实时间), 音乐 199; 洗牌 for i: r = rand(100+i) % 12 交换格 i / r;
 ##     再给每格的图块随机朝向 rand(40) & 3; 光标 0 → 3
 ##   3: 计时 (秒, 没有时限); 左键 / 确认后判定胜利 = 每格 i 都是图块 i 且朝向 0 → 光标 −1, 音效 0x210, 「挑战成功！！」(400,250) → 4
-##   4: ≤ 20 秒置旗标 3336, 否则 3337 → 5..0x3f 显示最终时间 59 帧 → 0x40 战斗结算结束 (F2 放弃直接到 0x40, 不置旗标)
+##   4: ≤ 20 秒置旗标 3336, 否则 3337 (这里放宽成 PUZZLE_FAST_SECS = 60 秒, 用户要求, 非原版) → 5..0x3f 显示最终时间 59 帧 → 0x40 战斗结算结束 (F2 放弃直接到 0x40, 不置旗标)
 ## 原版的缺陷: 拿着图块按 F1 时洗牌会把「空」也洗进去并越界写旋转值; 这里跳过空格的旋转值 (不越界), 手上的图块保留
 var puzzle := {}
+const PUZZLE_FAST_SECS := 60   # 拼图「快速完成」线: 原版 20 秒 (0x453a5e), 用户要求改成 60 秒
 
 
 func _puzzle_start() -> void:
@@ -2015,7 +2078,7 @@ func _puzzle_tick() -> void:
 			z.secs = (Time.get_ticks_msec() - int(z.t0)) / 1000
 		4:
 			z.secs = (Time.get_ticks_msec() - int(z.t0)) / 1000
-			State.set_flag(3336 if int(z.secs) <= 20 else 3337)
+			State.set_flag(3336 if int(z.secs) <= PUZZLE_FAST_SECS else 3337)
 			z.sub = 5
 		0x40:
 			puzzle = {}
@@ -3106,6 +3169,7 @@ func _pay(u: BattleUnit, r: Dictionary) -> void:
 
 ## 普通攻击: 先判暴击 (状态 0x28 → 用 0x3EE 的演出, 我方 ×2/×3, 怪物 ×2)
 func _do_attack(u: BattleUnit, ts: Array, force_crit := false, must_hit := false) -> void:
+	_combo_mark()
 	var crit := force_crit or Formula.roll_crit(u)
 	_force_hit = must_hit
 	var rec: Dictionary = u.weapon.duplicate()
@@ -3132,6 +3196,7 @@ const PANEL_HIDE_SUBS := [201, 202, 203, 305, 306]
 
 
 func _do_action(u: BattleUnit, r: Dictionary, ts: Array) -> void:
+	_combo_mark()
 	if u.party and int(r.get("kind", 0)) == 3 and int(r.get("sub", 0)) in PANEL_HIDE_SUBS:
 		hud_panel = false
 	_message(str(r.get("name", "")))
@@ -3139,6 +3204,7 @@ func _do_action(u: BattleUnit, r: Dictionary, ts: Array) -> void:
 
 
 func _do_defend(u: BattleUnit) -> void:
+	_combo_mark()
 	_end_turn_cam()
 	u.defending_cmd = true
 	if u.actor.has_pose(3):
