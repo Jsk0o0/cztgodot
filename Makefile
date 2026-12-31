@@ -211,6 +211,12 @@ C2_CASES = c2_203 c2_205 c2_205no c2_206 c2_tree c2_mask c2_207 c2_210 c2_212 c2
 C3_CASES = c3_wood c3_255 c3_desk c3_deskno c3_304 c3_304no c3_hand c3_handno c3_306 c3_306no c3_514 c3_cicada c3_cicada8 c3_533 c3_539 c3_items
 # 第四章（高墙）；不死仙药 / 漏米袋两条支线 + 原版剧情不变
 C4_CASES = c4_552 c4_bridge c4_bridgeno c4_607 c4_611 c4_611no c4_inn c4_651 c4_651no c4_654 c4_654no c4_656 c4_661 c4_661no c4_items
+# 第五章（改天）；面具活结 / 冬岛冰珠 / 揉皱的帛书 / 学舌木鸟 / 余温 + 原版剧情不变
+C5_CASES = c5_702 c5_ape c5_apeno c5_761 c5_761no c5_767 c5_767no c5_780 c5_780no c5_807 c5_807no c5_brazier c5_853 c5_855 c5_713 c5_713no c5_1002 c5_1003 c5_items
+# 第六章（写坏的信）；揉皱的帛书 / 学舌木鸟 / 余温
+C6_CASES = c6_1002 c6_1002no c6_1003 c6_1003no c6_1004 c6_1004no c6_1005 c6_1006 c6_1010 c6_1010no c6_1014 c6_1014no c6_1051 c6_1052 c6_1054 c6_1055 c6_1055no c6_1059
+# 终章（轮之隙）；剥落的铜锈 / 小木狐挡剑 / 四个结局
+C7_CASES = c7_1501 c7_1502 c7_1503 c7_1506 c7_1507 c7_1511 c7_1511no c7_1553 c7_end_final c7_end_huan c7_end_ayin c7_end_qiannian c7_1612 c7_items
 XU_ARGS_orig = --map=12403
 XU_ARGS_items = --rinne --map=12403
 XU_ARGS_18 = --rinne --map=12605 --pos=5700,1268,4900
@@ -274,6 +280,57 @@ XU_ARGS_c4_656 = --rinne --snapshot=../extracted/story/snapshots/656.json
 XU_ARGS_c4_661 = --rinne --snapshot=../extracted/story/snapshots/661.json
 XU_ARGS_c4_661no = --rinne --snapshot=../extracted/story/snapshots/661.json
 XU_ARGS_c4_items = --rinne --map=12403
+XU_ARGS_c5_702 = --rinne --snapshot=../extracted/story/snapshots/702.json
+XU_ARGS_c5_ape = --rinne --map=12626 --pos=17565,13397,17879 --choices=0,0,0
+XU_ARGS_c5_apeno = --rinne --map=12626 --pos=17565,13397,17879 --choices=1
+XU_ARGS_c5_761 = --rinne --snapshot=../extracted/story/snapshots/761.json
+XU_ARGS_c5_761no = --rinne --snapshot=../extracted/story/snapshots/761.json
+XU_ARGS_c5_767 = --rinne --snapshot=../extracted/story/snapshots/767.json
+XU_ARGS_c5_767no = --rinne --snapshot=../extracted/story/snapshots/767.json
+XU_ARGS_c5_780 = --rinne --snapshot=../extracted/story/snapshots/780.json
+XU_ARGS_c5_780no = --rinne --snapshot=../extracted/story/snapshots/780.json
+XU_ARGS_c5_807 = --rinne --snapshot=../extracted/story/snapshots/807.json
+XU_ARGS_c5_807no = --rinne --snapshot=../extracted/story/snapshots/807.json
+XU_ARGS_c5_brazier = --rinne --map=12439 --pos=920,301,920
+XU_ARGS_c5_853 = --rinne --snapshot=../extracted/story/snapshots/853.json
+XU_ARGS_c5_855 = --rinne --snapshot=../extracted/story/snapshots/855.json
+XU_ARGS_c5_713 = --rinne --snapshot=../extracted/story/snapshots/713.json
+XU_ARGS_c5_713no = --rinne --snapshot=../extracted/story/snapshots/713.json
+XU_ARGS_c5_1002 = --rinne --snapshot=../extracted/story/snapshots/1002.json
+XU_ARGS_c5_1003 = --rinne --snapshot=../extracted/story/snapshots/1003.json
+XU_ARGS_c5_items = --rinne --map=12403
+XU_ARGS_c6_1002 = --rinne --snapshot=../extracted/story/snapshots/1002.json
+XU_ARGS_c6_1002no = --rinne --snapshot=../extracted/story/snapshots/1002.json
+XU_ARGS_c6_1003 = --rinne --snapshot=../extracted/story/snapshots/1003.json
+XU_ARGS_c6_1003no = --rinne --snapshot=../extracted/story/snapshots/1003.json
+XU_ARGS_c6_1004 = --rinne --snapshot=../extracted/story/snapshots/1004.json
+XU_ARGS_c6_1004no = --rinne --snapshot=../extracted/story/snapshots/1004.json
+XU_ARGS_c6_1005 = --rinne --snapshot=../extracted/story/snapshots/1005.json
+XU_ARGS_c6_1006 = --rinne --snapshot=../extracted/story/snapshots/1006.json
+XU_ARGS_c6_1010 = --rinne --snapshot=../extracted/story/snapshots/1010.json
+XU_ARGS_c6_1010no = --rinne --snapshot=../extracted/story/snapshots/1010.json
+XU_ARGS_c6_1014 = --rinne --snapshot=../extracted/story/snapshots/1014.json
+XU_ARGS_c6_1014no = --rinne --snapshot=../extracted/story/snapshots/1014.json
+XU_ARGS_c6_1051 = --rinne --snapshot=../extracted/story/snapshots/1051.json
+XU_ARGS_c6_1052 = --rinne --snapshot=../extracted/story/snapshots/1052.json
+XU_ARGS_c6_1054 = --rinne --snapshot=../extracted/story/snapshots/1054.json
+XU_ARGS_c6_1055 = --rinne --snapshot=../extracted/story/snapshots/1055.json
+XU_ARGS_c6_1055no = --rinne --snapshot=../extracted/story/snapshots/1055.json
+XU_ARGS_c6_1059 = --rinne --snapshot=../extracted/story/snapshots/1059.json
+XU_ARGS_c7_1501 = --rinne --snapshot=../extracted/story/snapshots/1501.json
+XU_ARGS_c7_1502 = --rinne --snapshot=../extracted/story/snapshots/1502.json
+XU_ARGS_c7_1503 = --rinne --snapshot=../extracted/story/snapshots/1503.json
+XU_ARGS_c7_1506 = --rinne --snapshot=../extracted/story/snapshots/1506.json
+XU_ARGS_c7_1507 = --rinne --snapshot=../extracted/story/snapshots/1507.json
+XU_ARGS_c7_1511 = --rinne --snapshot=../extracted/story/snapshots/1511.json
+XU_ARGS_c7_1511no = --rinne --snapshot=../extracted/story/snapshots/1511.json
+XU_ARGS_c7_1553 = --rinne --snapshot=../extracted/story/snapshots/1553.json
+XU_ARGS_c7_end_final = --rinne --snapshot=../extracted/story/snapshots/1558.json --choices=0
+XU_ARGS_c7_end_huan = --rinne --snapshot=../extracted/story/snapshots/1558.json --choices=1
+XU_ARGS_c7_end_ayin = --rinne --snapshot=../extracted/story/snapshots/1558.json --choices=2
+XU_ARGS_c7_end_qiannian = --rinne --snapshot=../extracted/story/snapshots/1558.json
+XU_ARGS_c7_1612 = --rinne --snapshot=../extracted/story/snapshots/1612.json
+XU_ARGS_c7_items = --rinne --map=12403
 test-rinne-xu: ## 轮之隙 序章道具支线 (要先有自动通关的快照 extracted/story/snapshots): 有道具 / 没道具都跑, 原版剧情不变 → 每条线 XU … PASS / FAIL
 	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(XU_CASES))
 
@@ -288,6 +345,15 @@ test-rinne-c3: ## 轮之隙 第三章道具支线, 用法同 test-rinne-xu
 
 test-rinne-c4: ## 轮之隙 第四章道具支线 (不死仙药 / 漏米袋 / 并肩一战), 用法同 test-rinne-xu
 	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C4_CASES))
+
+test-rinne-c5: ## 轮之隙 第五章道具支线 (面具活结 / 冬岛冰珠 / 帛书 / 学舌木鸟 / 余温), 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C5_CASES))
+
+test-rinne-c6: ## 轮之隙 第六章道具支线 (揉皱的帛书 / 学舌木鸟 / 余温), 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C6_CASES))
+
+test-rinne-c7: ## 轮之隙 终章 (剥落的铜锈 / 小木狐挡剑 / 四个结局), 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C7_CASES))
 
 test-rinne-xu-%:
 	@cd godot && perl -e 'alarm 120; exec @ARGV' "$(GODOT)" $(if $(filter Darwin,$(shell uname -s)),-ApplePersistenceIgnoreState YES) --path . -s res://scripts/tests/rinne_xu_test.gd -- --bg --park-mouse --skip-battles --no-video --no-music --no-voice --no-encounter --auto-advance=0.05 --case=$* $(or $(XU_ARGS_$*),--rinne --snapshot=../extracted/story/snapshots/$*.json) 2>&1 | grep -E "^XU .*(FAIL|PASS)|SCRIPT ERROR"

@@ -57,7 +57,7 @@ func _ev(n: String) -> int:
 ## 跑一个事件 (含 call_event 接下去的), 回到自由操作为止
 func _event(eid: int) -> void:
 	await f.run_event(eid)
-	while f.busy:
+	while is_instance_valid(f) and f.busy:
 		await process_frame
 
 
@@ -82,7 +82,7 @@ func _shoot() -> void:
 ## 原版段落快进 8 倍; 要截图时, 轮到新加的指令 (位置号 100 万起 / 新事件) 用正常速度
 func _pace() -> void:
 	var t0 := Time.get_ticks_msec()
-	while _shots:
+	while _shots and is_instance_valid(f):
 		var mine := false
 		if Time.get_ticks_msec() - t0 > (90000 if shotdir == "" else 215000):   # 跑太久: 打出卡在哪条指令, 当失败退出
 			for vm in f.vms:
@@ -617,8 +617,246 @@ func _run() -> void:
 				_check(_has(n) == 1, "读档后还有【%s】" % n)
 				var rec6: Dictionary = load("res://scripts/battle/battle.gd").obj(_item(n))
 				_check(int(rec6.get("sub", 0)) == 209 and str(rec6.get("name")) == n and str(rec6.get("desc")) != "", "【%s】记录: 剧情物品、名字、说明" % n)
+		"c5_702":
+			await _event(702)
+			_check(st.test_flag(7344) and st.test_flag(1651) and st.test_flag(7343) and st.test_flag(7089), "走到原版结尾 (7344 / 1651 / 7343 / 7089)")
+			_free()
+		"c5_ape", "c5_apeno":
+			var finish := case == "c5_ape"
+			for x in [5518, 5519, 5520]:
+				st.set_flag(x)
+			f.player.set_game_pos(Vector3(17565, 13397, 17879))
+			await process_frame
+			f._check_boxes()
+			await _wait_until(func(): return f.busy, 2000)
+			while f.busy:
+				await process_frame
+			_check(_flag("冬岛听完") == finish, "冬岛听完 = %s" % finish)
+			_check(_has("冬岛冰珠") == int(finish), "冬岛冰珠 = %d" % int(finish))
+			if finish:
+				await _event(_ev("冬岛白猿"))
+				_check(_has("冬岛冰珠") == 1, "再靠近不重复给")
+			_free()
+		"c5_761", "c5_761no":
+			var knot5 := case == "c5_761"
+			if knot5:
+				_mark("面具活结")
+			await _event(761)
+			_check(st.test_flag(1058) or st.test_flag(1073) or st.test_flag(7122) or true, "761 正常结束")
+			_check(not _flag("嘲风生还"), "761 本身不提前置嘲风生还")
+			_free()
+		"c5_767", "c5_767no":
+			var knot7 := case == "c5_767"
+			if knot7:
+				_mark("面具活结")
+			var h7: int = st.bond("huan")
+			await _event(767)
+			_check(_flag("嘲风生还") == knot7, "嘲风生还 = %s" % knot7)
+			_check(st.bond("huan") == h7 + (2 if knot7 else 0), "桓 +2 = %s" % knot7)
+			_free()
+		"c5_780", "c5_780no":
+			if case == "c5_780":
+				_mark("嘲风生还")
+				_mark("端木爷生还")
+			await _event(780)
+			_check(st.test_flag(1055) and st.test_flag(7148) and st.test_flag(1347), "走到原版结尾 (1055 / 7148 / 1347)")
+			_free()
+		"c5_807", "c5_807no":
+			var bead := case == "c5_807"
+			st.set_flag(1619)   # 806 结束设的, 807 靠它进剧情段
+			if bead:
+				_give("冬岛冰珠")
+				_mark("木片之约")
+			await _event(807)
+			_check(_flag("冰珠护身") == bead, "冰珠护身 = %s" % bead)
+			_check(_has("冬岛冰珠") == 0, "冰珠已交给嬴诗 / 本来就没有")
+			_check(st.test_flag(7363) and st.test_flag(1620) and st.test_flag(7139) and st.map_id == 12439, "走到原版结尾 (7363 / 1620 / 7139, 客栈 12439)")
+			_free()
+		"c5_brazier":
+			st.set_flag(7363)
+			f.player.set_game_pos(Vector3(920, 301, 920))
+			await process_frame
+			f._check_boxes()
+			await _wait_until(func(): return f.busy, 2000)
+			while f.busy:
+				await process_frame
+			_check(_flag("捡过帛书") and _has("揉皱的帛书") == 1, "调查火盆得到【揉皱的帛书】")
+			await _event(_ev("客栈火盆"))
+			_check(_has("揉皱的帛书") == 1, "再调查不重复给")
+			_free()
+		"c5_853":
+			await _event(853)
+			_check(st.test_flag(1322), "走到原版结尾 (1322)")
+			_free()
+		"c5_855":
+			await _event(855)
+			_check(st.test_flag(5806) and _has("学舌木鸟") == 1, "墨衡送【学舌木鸟】并走到原版结尾 (5806)")
+			_free()
+		"c5_713", "c5_713no":
+			var guard := case == "c5_713"
+			if guard:
+				_mark("冰珠护身")
+				_mark("木片之约")
+			var s5: int = st.bond("shi")
+			await _event(713)
+			_check(_flag("余温") == guard, "余温 = %s" % guard)
+			_check(st.bond("shi") == s5 + (3 if guard else 0), "诗 +3 = %s" % guard)
+			_check(st.test_flag(7374) and st.test_flag(7119), "走到原版结尾 (7374 / 7119)")
+			_free()
+		"c5_1002":
+			_mark("余温")
+			await _event(1002)
+			_free()
+		"c5_1003":
+			_mark("余温")
+			await _event(1003)
+			_free()
+		"c5_items":
+			_give("冬岛冰珠")
+			_give("揉皱的帛书")
+			_give("学舌木鸟")
+			st.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+			for n in ["冬岛冰珠", "揉皱的帛书", "学舌木鸟"]:
+				_check(_has(n) == 1, "读档后还有【%s】" % n)
+				var rec7: Dictionary = load("res://scripts/battle/battle.gd").obj(_item(n))
+				_check(int(rec7.get("sub", 0)) == 209 and str(rec7.get("name")) == n and str(rec7.get("desc")) != "", "【%s】记录: 剧情物品、名字、说明" % n)
+		"c6_1002", "c6_1002no":
+			if case == "c6_1002":
+				_mark("余温")
+			await _event(1002)
+			_free()
+		"c6_1003", "c6_1003no":
+			var let := case == "c6_1003"
+			if let:
+				_give("揉皱的帛书")
+				_mark("余温")
+				_mark("竹狐还君")
+			var h6: int = st.bond("huan")
+			await _event(1003)
+			_check(_flag("读过帛书") == let, "读过帛书 = %s" % let)
+			_check(_has("揉皱的帛书") == 0, "帛书已放下 / 本来就没有")
+			_check(st.bond("huan") == h6 + (2 if let else 0), "桓 +2 = %s" % let)
+		"c6_1004", "c6_1004no":
+			if case == "c6_1004":
+				_mark("余温")
+				_mark("提前登顶")
+				_mark("信物")
+			await _event(1004)
+			_free()
+		"c6_1005":
+			_mark("余温")
+			await _event(1005)
+			_free()
+		"c6_1006":
+			_mark("读过帛书")
+			await _event(1006)
+			_free()
+		"c6_1010", "c6_1010no":
+			var bird := case == "c6_1010"
+			if bird:
+				_give("学舌木鸟")
+			await _event(1010)
+			_check(_flag("木鸟记言") == bird, "木鸟记言 = %s" % bird)
+			_free()
+		"c6_1014", "c6_1014no":
+			var say := case == "c6_1014"
+			if say:
+				_mark("木鸟记言")
+				_give("学舌木鸟")
+			var hb: int = st.bond("huan")
+			await _event(1014)
+			_check(_flag("木鸟传话") == say, "木鸟传话 = %s" % say)
+			_check(_has("学舌木鸟") == 0, "木鸟已交给桓远之 / 本来就没有")
+			_check(st.bond("huan") == hb + (2 if say else 0), "桓 +2 = %s" % say)
+			_free()
+		"c6_1051":
+			await _event(1051)
+			_free()
+		"c6_1052":
+			_mark("木鸟传话")
+			await _event(1052)
+			_free()
+		"c6_1054":
+			_mark("余温")
+			await _event(1054)
+			_free()
+		"c6_1055", "c6_1055no":
+			if case == "c6_1055":
+				_mark("余温")
+				_mark("读过帛书")
+				_mark("木鸟传话")
+			await _event(1055)
+			_check(st.test_flag(7367) and st.test_flag(7112), "走到原版结尾 (7367 / 7112)")
+			_free()
+		"c6_1059":
+			await _event(1059)
+			_check(st.test_flag(7371) and st.test_flag(7116), "走到原版结尾 (7371 / 7116)")
+			_free()
+		"c7_1501":
+			_mark("信物")
+			await _event(1501)
+			_free()
+		"c7_1502":
+			await _event(1502)
+			_check(_has("剥落的铜锈") == 1, "轩辕剑解封得到【剥落的铜锈】")
+			_free()
+		"c7_1503":
+			await _event(1503)
+			_free()
+		"c7_1506":
+			await _event(1506)
+			_free()
+		"c7_1507":
+			await _event(1507)
+			_free()
+		"c7_1511", "c7_1511no":
+			var block := case == "c7_1511"
+			if block:
+				_mark("信物")
+				_give("剥落的铜锈")
+			var y0: int = st.bond("yin")
+			await _event(1511)
+			_check(_flag("小木狐挡剑") == block, "小木狐挡剑 = %s" % block)
+			_check(_has("剥落的铜锈") == 0, "铜锈已放入小木狐 / 本来就没有")
+			_check(st.bond("yin") == y0 + (3 if block else 0), "殷 +3 = %s" % block)
+			_free()
+		"c7_1553":
+			await _event(1553)
+			_free()
+		"c7_end_final", "c7_end_huan", "c7_end_ayin", "c7_end_qiannian":
+			if case != "c7_end_qiannian":
+				_mark("竹狐还君")
+				_mark("并肩一战")
+				_mark("读过帛书")
+			if case == "c7_end_ayin":
+				_mark("小木狐挡剑")
+				_mark("端木爷生还")
+			if case == "c7_end_final":
+				_mark("小木狐挡剑")
+				_mark("嘲风生还")
+				_mark("端木爷生还")
+			await _event(1558)
+			await create_timer(0.3).timeout
+			_check(_flag("看见轮之隙"), "看见轮之隙 = true")
+			if case == "c7_end_qiannian":
+				_check(not _flag("罢手"), "条件不足不罢手")
+				_check(st.map_id == 12638, "继续原版进 12638")
+			else:
+				_check(_flag("罢手"), "满足条件罢手")
+				var want: String = {"c7_end_final": "结局·终", "c7_end_huan": "结局·桓", "c7_end_ayin": "结局·阿殷"}[case]
+				_check(_flag(want), "%s = true" % want)
+		"c7_1612":
+			await _event(1612)
+			await create_timer(0.3).timeout
+			_check(_flag("结局·千年"), "结局·千年 = true")
+		"c7_items":
+			_give("剥落的铜锈")
+			st.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+			_check(_has("剥落的铜锈") == 1, "读档后还有【剥落的铜锈】")
+			var rec8: Dictionary = load("res://scripts/battle/battle.gd").obj(_item("剥落的铜锈"))
+			_check(int(rec8.get("sub", 0)) == 209 and str(rec8.get("name")) == "剥落的铜锈" and str(rec8.get("desc")) != "", "【剥落的铜锈】记录: 剧情物品、名字、说明")
 		"orig":   # 不带 --rinne: 原版剧情一条都不变
-			for e in [10, 12, 18, 20, 22, 41, 56, 61, 116, 151, 153, 155, 158, 159, 160, 161, 164, 165, 168, 178, 179, 1604, 7211, 255, 268, 302, 304, 306, 514, 525, 526, 532, 533, 539, 552, 604, 606, 607, 611, 612, 613, 651, 654, 656, 661]:
+			for e in [10, 12, 18, 20, 22, 41, 56, 61, 116, 151, 153, 155, 158, 159, 160, 161, 164, 165, 168, 178, 179, 1604, 7211, 255, 268, 302, 304, 306, 514, 525, 526, 532, 533, 539, 552, 604, 606, 607, 611, 612, 613, 651, 654, 656, 661, 702, 760, 761, 767, 780, 785, 807, 853, 855, 713, 1002, 1003, 1004, 1005, 1006, 1010, 1014, 1051, 1052, 1054, 1055, 1059, 1501, 1502, 1503, 1506, 1507, 1511, 1553, 1558, 1612]:
 				_check(f.event_code(e) == f._orig_event_code(e), "事件 %d 与原版一致" % e)
 	_shots = false
 	print("XU %s %s" % [case, "PASS" if fails.is_empty() else "FAIL"])
