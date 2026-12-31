@@ -11,6 +11,8 @@ const PAL15 := Color8(117, 76, 36)
 const PAL20 := Color8(192, 80, 88)
 const PAL22 := Color8(234, 217, 182)
 const ROWS := 14
+const TEXT_X := 230.0
+const TEXT_W := 390.0   # 碎片文字到「已改变」(x 630) 前留 10
 
 var m: MainMenu
 var top := 0
@@ -59,10 +61,26 @@ func draw(_t: float, _delta: float) -> void:
 			break
 		var e: Dictionary = es[top + k]
 		var y := 102.0 + 25 * k
-		_bold(str(e.text), Vector2(230, y), 16, PAL15)
+		var sz := fit_size(str(e.text))
+		_bold(str(e.text), Vector2(TEXT_X, y + (16 - sz) * 0.5), sz, PAL15)
 		_bold("已改变" if e.changed else "未改变", Vector2(630, y), 16, PAL20 if e.changed else PAL14)
 	if es.size() > ROWS:
 		_bold("%d / %d" % [mini(top + ROWS, es.size()), es.size()], Vector2(600, 455), 12, PAL14)
+
+
+## 长的碎片缩小字号 (16 → 最小 12) 放进 TEXT_W, 不压到右边的「已改变」; 宽度按 MainMenu._text 的步进算
+static func fit_size(s: String) -> int:
+	var full := 0.0
+	var half := 0.0
+	for ch in s:
+		if ch.unicode_at(0) < 0x80:
+			half += 1
+		else:
+			full += 1
+	for sz in range(16, 11, -1):
+		if full * sz + half * (sz * 0.5 + Game.HALF_GAP) <= TEXT_W:
+			return sz
+	return 12
 
 
 func key(code: int) -> bool:

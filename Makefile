@@ -201,6 +201,97 @@ test-minimap: ## 小地图验收: 三态、按钮、拖动、楼层、事件中�
 test-mod-m1: ## 创意工坊 M1 验收: 加载 mods/cheyun-gold, 令狐国东城老伯对话给 9999 金 (只一次, 存档保持) → M1 PASS / FAIL
 	cd godot && "$(GODOT)" --headless --path . res://scenes/field.tscn -- --mod=../mods/cheyun-gold --map=12201 --sd --auto-advance=0.05 --mod-m1-test 2>&1 | grep -E "^M1 (ok|FAIL|PASS)"
 
+# 轮之隙 序章道具支线: 每条线一个子目标, 最多 3 个一起跑
+XU_CASES = orig items 18 20 22 22no 41 61 61no 116 7211
+# 第一章（曲沃之夜）；no = 没带道具，照原版演
+C1_CASES = c1_165 c1_165no c1_168 c1_168no c1_cloth c1_153 c1_161 c1_161no c1_178 c1_178no c1_end c1_endno
+# 第二章（雪落之前）；道具 / 支线 / 原版剧情不变
+C2_CASES = c2_203 c2_205 c2_205no c2_206 c2_tree c2_mask c2_207 c2_210 c2_212 c2_209 c2_209no c2_217 c2_217no c2_items
+# 第三章（面具底下）；道具 / 支线 / 笑点 / 原版剧情不变
+C3_CASES = c3_wood c3_255 c3_desk c3_deskno c3_304 c3_304no c3_hand c3_handno c3_306 c3_306no c3_514 c3_cicada c3_cicada8 c3_533 c3_539 c3_items
+# 第四章（高墙）；不死仙药 / 漏米袋两条支线 + 原版剧情不变
+C4_CASES = c4_552 c4_bridge c4_bridgeno c4_607 c4_611 c4_611no c4_inn c4_651 c4_651no c4_654 c4_654no c4_656 c4_661 c4_661no c4_items
+XU_ARGS_orig = --map=12403
+XU_ARGS_items = --rinne --map=12403
+XU_ARGS_18 = --rinne --map=12605 --pos=5700,1268,4900
+XU_ARGS_20 = --rinne --snapshot=../extracted/story/snapshots/5215.json
+XU_ARGS_22no = --rinne --snapshot=../extracted/story/snapshots/22.json
+XU_ARGS_61no = --rinne --snapshot=../extracted/story/snapshots/61.json
+XU_ARGS_c1_165 = --rinne --snapshot=../extracted/story/snapshots/165.json
+XU_ARGS_c1_165no = --rinne --snapshot=../extracted/story/snapshots/165.json
+XU_ARGS_c1_168 = --rinne --snapshot=../extracted/story/snapshots/168.json
+XU_ARGS_c1_168no = --rinne --snapshot=../extracted/story/snapshots/168.json
+XU_ARGS_c1_cloth = --rinne --snapshot=../extracted/story/snapshots/153.json
+XU_ARGS_c1_153 = --rinne --snapshot=../extracted/story/snapshots/153.json
+XU_ARGS_c1_161 = --rinne --snapshot=../extracted/story/snapshots/155.json
+XU_ARGS_c1_161no = --rinne --snapshot=../extracted/story/snapshots/155.json
+XU_ARGS_c1_178 = --rinne --snapshot=../extracted/story/snapshots/178.json
+XU_ARGS_c1_178no = --rinne --snapshot=../extracted/story/snapshots/178.json
+XU_ARGS_c1_end = --rinne --snapshot=../extracted/story/snapshots/163.json
+XU_ARGS_c1_endno = --rinne --snapshot=../extracted/story/snapshots/163.json
+XU_ARGS_c2_203 = --rinne --snapshot=../extracted/story/snapshots/203.json
+XU_ARGS_c2_205 = --rinne --snapshot=../extracted/story/snapshots/205.json
+XU_ARGS_c2_205no = --rinne --snapshot=../extracted/story/snapshots/205.json
+XU_ARGS_c2_206 = --rinne --snapshot=../extracted/story/snapshots/206.json
+XU_ARGS_c2_tree = --rinne --snapshot=../extracted/story/snapshots/216.json
+XU_ARGS_c2_mask = --rinne --snapshot=../extracted/story/snapshots/2217.json
+XU_ARGS_c2_207 = --rinne --snapshot=../extracted/story/snapshots/207.json
+XU_ARGS_c2_210 = --rinne --snapshot=../extracted/story/snapshots/210.json
+XU_ARGS_c2_212 = --rinne --snapshot=../extracted/story/snapshots/212.json
+XU_ARGS_c2_209 = --rinne --snapshot=../extracted/story/snapshots/217.json
+XU_ARGS_c2_209no = --rinne --snapshot=../extracted/story/snapshots/217.json
+XU_ARGS_c2_217 = --rinne --snapshot=../extracted/story/snapshots/217.json
+XU_ARGS_c2_217no = --rinne --snapshot=../extracted/story/snapshots/217.json
+XU_ARGS_c2_items = --rinne --snapshot=../extracted/story/snapshots/203.json
+XU_ARGS_c3_wood = --rinne --snapshot=../extracted/story/snapshots/268.json
+XU_ARGS_c3_255 = --rinne --snapshot=../extracted/story/snapshots/255.json
+XU_ARGS_c3_desk = --rinne --snapshot=../extracted/story/snapshots/303.json
+XU_ARGS_c3_deskno = --rinne --snapshot=../extracted/story/snapshots/303.json
+XU_ARGS_c3_304 = --rinne --snapshot=../extracted/story/snapshots/304.json
+XU_ARGS_c3_304no = --rinne --snapshot=../extracted/story/snapshots/304.json
+XU_ARGS_c3_hand = --rinne --map=12418 --pos=1681,284,1650
+XU_ARGS_c3_handno = --rinne --map=12418 --pos=1681,284,1650
+XU_ARGS_c3_306 = --rinne --snapshot=../extracted/story/snapshots/306.json
+XU_ARGS_c3_306no = --rinne --snapshot=../extracted/story/snapshots/306.json
+XU_ARGS_c3_514 = --rinne --snapshot=../extracted/story/snapshots/514.json
+XU_ARGS_c3_cicada = --rinne --snapshot=../extracted/story/snapshots/525.json
+XU_ARGS_c3_cicada8 = --rinne --snapshot=../extracted/story/snapshots/525.json
+XU_ARGS_c3_533 = --rinne --snapshot=../extracted/story/snapshots/533.json
+XU_ARGS_c3_539 = --rinne --snapshot=../extracted/story/snapshots/539.json
+XU_ARGS_c3_items = --rinne --map=12403
+XU_ARGS_c4_552 = --rinne --snapshot=../extracted/story/snapshots/552.json
+XU_ARGS_c4_bridge = --rinne --snapshot=../extracted/story/snapshots/604.json
+XU_ARGS_c4_bridgeno = --rinne --snapshot=../extracted/story/snapshots/604.json
+XU_ARGS_c4_607 = --rinne --snapshot=../extracted/story/snapshots/607.json
+XU_ARGS_c4_611 = --rinne --snapshot=../extracted/story/snapshots/611.json
+XU_ARGS_c4_611no = --rinne --snapshot=../extracted/story/snapshots/611.json
+XU_ARGS_c4_inn = --rinne --snapshot=../extracted/story/snapshots/612.json
+XU_ARGS_c4_651 = --rinne --snapshot=../extracted/story/snapshots/651.json
+XU_ARGS_c4_651no = --rinne --snapshot=../extracted/story/snapshots/651.json
+XU_ARGS_c4_654 = --rinne --snapshot=../extracted/story/snapshots/654.json
+XU_ARGS_c4_654no = --rinne --snapshot=../extracted/story/snapshots/654.json
+XU_ARGS_c4_656 = --rinne --snapshot=../extracted/story/snapshots/656.json
+XU_ARGS_c4_661 = --rinne --snapshot=../extracted/story/snapshots/661.json
+XU_ARGS_c4_661no = --rinne --snapshot=../extracted/story/snapshots/661.json
+XU_ARGS_c4_items = --rinne --map=12403
+test-rinne-xu: ## 轮之隙 序章道具支线 (要先有自动通关的快照 extracted/story/snapshots): 有道具 / 没道具都跑, 原版剧情不变 → 每条线 XU … PASS / FAIL
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(XU_CASES))
+
+test-rinne-c1: ## 轮之隙 第一章道具支线, 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C1_CASES))
+
+test-rinne-c2: ## 轮之隙 第二章道具支线, 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C2_CASES))
+
+test-rinne-c3: ## 轮之隙 第三章道具支线, 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C3_CASES))
+
+test-rinne-c4: ## 轮之隙 第四章道具支线 (不死仙药 / 漏米袋 / 并肩一战), 用法同 test-rinne-xu
+	@$(MAKE) --no-print-directory -k -j3 $(addprefix test-rinne-xu-,$(C4_CASES))
+
+test-rinne-xu-%:
+	@cd godot && perl -e 'alarm 120; exec @ARGV' "$(GODOT)" $(if $(filter Darwin,$(shell uname -s)),-ApplePersistenceIgnoreState YES) --path . -s res://scripts/tests/rinne_xu_test.gd -- --bg --park-mouse --skip-battles --no-video --no-music --no-voice --no-encounter --auto-advance=0.05 --case=$* $(or $(XU_ARGS_$*),--rinne --snapshot=../extracted/story/snapshots/$*.json) 2>&1 | grep -E "^XU .*(FAIL|PASS)|SCRIPT ERROR"
+
 test-rebirth: ## 天书转生台 (状态 9, 0x4bdae5 / 0x4bdb6f / 0x4bdfd0): 建造、打开、清单 / 颜色、召唤一次、蛋不够 / 已召唤 / 住不下、存读档 → REBIRTH PASS / FAIL
 	"$(GODOT)" --headless --path godot -s res://scripts/tests/rebirth_test_run.gd -- --map=12201 --sd --no-encounter --no-music 2>&1 | grep -E "^REBIRTH|SCRIPT ERROR"
 

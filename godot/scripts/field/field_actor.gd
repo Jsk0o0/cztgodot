@@ -110,7 +110,30 @@ func _group_node(g: int) -> Node3D:
 		_exit_arrow_style(n)
 	_groups[g] = n
 	_shadow_mis.clear()
+	if _shroud:
+		_shroud_node(n)
 	return n
+
+
+## 轮之隙: 整个模型蒙上一层黑布 (同一网格再画一遍, 几乎不透明的黑); 换动作换模型组也跟著蒙
+var _shroud: Material = null
+
+
+func set_shroud(on: bool) -> void:
+	_shroud = null
+	if on:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.03, 0.03, 0.045, 0.93)
+		_shroud = m
+	for g in _groups:
+		_shroud_node(_groups[g])
+
+
+func _shroud_node(n: Node) -> void:
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_overlay = _shroud
 
 
 ## 出入口箭头 (ACT 16005) 醒目化 — 用户要求, 不是原版: 原版模型只有约 16 × 36 单位 (车芸身高约 150), 没有缩放指令,

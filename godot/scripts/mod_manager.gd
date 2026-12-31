@@ -149,14 +149,44 @@ var rinne_patches := {}   # 原版事件号 → 补丁列表
 var rinne_flags := {}     # 轮回篇旗标名 → 旗标号 (调试 --rinne-flags 用)
 var rinne_fragments: Array = []   # 梦的碎片 [{text, seen: [旗标号], changed: 旗标号}] (菜单页 MenuDream)
 var rinne_boxes := {}     # 地图号 (字符串) → 轮回篇新增事件框 (同 maps.json 的 boxes 格式, 只在轮回篇检测)
+## 轮回篇自定义战斗: 战场号 = RINNE_BATTLE_BASE + 编号。格式同 mod 的 battles.json, 敌人多一个可选 "status":
+##   {"编号": {"base": 原版战场, "enemies": [{"monster": 原版怪物号, "at": base 的站位, "status": 开场状态位}]}}
+## 场景、站位、战斗脚本 (音乐 / 开场镜头 ATK / 不可逃) 都用 base 的; 内置数据不走 is_base_battle 的限制 (剧情战正要借这些)。
+## "status": 在 base 脚本的 start_battle 之前补一条 set_unit_status (单位号 = 6 + 在 enemies 里的序号),
+##   同原版双头目战 262 给两个头目各设 0x40 的写法; 编译时 tools/rinne_build.py 已校验
+const RINNE_BATTLE_BASE := 19900000
+var rinne_battles := {}   # 编号 → 原始记录 (开战时才拼进 Battle.db.battlefields, 免得启动就读 11MB 的 battle.json)
+
+
+## 轮回篇道具: 物品号 → {name, icon: 图标用的原版物品号, desc}。借原版剧情物品 (sub 209) 的记录, 只换名字 / 说明,
+## 所以菜单里不能卖、不能丢, 全照原版剧情物品处理。编号 599 万起: 不在原版物品号和道具图鉴 (Fame) 范围里
+var rinne_items := {}
+
+
+## 并进 Battle.db.objs (菜单 / 对白 %T 取名字都用它)。reload 和读完 rinne.json 后各调一次, 先后不限
+func _inject_rinne_items() -> void:
+	if rinne_items.is_empty() or Battle.db.is_empty() or State.is_swd4():
+		return
+	for k in rinne_items:
+		var base: Dictionary = Battle.db.objs.get(str(int(rinne_items[k].icon)), {})
+		if base.is_empty():
+			push_warning("轮回篇道具 %d: 没有原版物品 %s" % [k, str(rinne_items[k].icon)])
+			continue
+		var rec := base.duplicate(true)
+		rec.name = str(rinne_items[k].name)
+		rec.desc = str(rinne_items[k].desc)
+		rec.note = ""   # 功能说明是借来的那件原版物品的 (例「令狐国君给的铜牌。」), 不能留
+		Battle.db.objs[str(k)] = rec
 
 
 func _load_rinne() -> void:
+	rinne_items.clear()
 	rinne_events.clear()
 	rinne_patches.clear()
 	rinne_flags.clear()
 	rinne_fragments = []
 	rinne_boxes = {}
+	rinne_battles = {}
 	if not FileAccess.file_exists(RINNE_PATH):
 		return
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(RINNE_PATH))
@@ -171,6 +201,48 @@ func _load_rinne() -> void:
 		rinne_flags[str(k)] = int(d.flags[k])
 	rinne_fragments = d.get("fragments", [])
 	rinne_boxes = d.get("boxes", {})
+	for k in d.get("battles", {}):
+		rinne_battles[int(k)] = d.battles[k]
+	for k in d.get("items", {}):
+		rinne_items[int(k)] = d.items[k]
+	_inject_rinne_items()
+
+
+## 开战前调用: 轮回篇自定义战斗还没拼进战场表就现拼 (基于玩家本机提取的原版战场 / 怪物)
+func ensure_rinne_battle(bf: int) -> void:
+	var n := bf - RINNE_BATTLE_BASE
+	if not rinne_battles.has(n):
+		return
+	Battle.load_db()
+	if Battle.db.battlefields.has(str(bf)):
+		return
+	var e: Dictionary = rinne_battles[n]
+	var base: Dictionary = Battle.db.battlefields.get(str(int(e.base)), {})
+	if base.is_empty():
+		push_warning("轮回篇战斗 %d 的 base %s 不存在" % [n, str(e.base)])
+		return
+	var rec: Dictionary = base.duplicate(true)
+	rec.enemies = []
+	var extra: Array = []
+	for en in e.enemies:
+		var slot: Dictionary = base.enemies[int(en.at)]
+		if en.has("status"):
+			extra.append([900000 + extra.size(), "set_unit_status", 6 + rec.enemies.size(), int(en.status), []])
+		rec.enemies.append({"id": int(en.monster), "pos": slot.pos, "facing": slot.get("facing", 0.0)})
+	rec["base"] = int(e.base)
+	if not extra.is_empty():   # 复制 base 的脚本, 补的状态插在 start_battle 前 (新位置号 90 万起, 原版脚本位置都很小, 跳转不受影响)
+		var code: Array = (Battle.db.figtalk.get(str(int(base.get("figtalk", int(e.base) - 1))), []) as Array).duplicate(true)
+		var k := code.size()
+		for i in code.size():
+			if str(code[i][1]) == "start_battle":
+				k = i
+				break
+		for x in extra:
+			code.insert(k, x)
+			k += 1
+		Battle.db.figtalk[str(bf)] = code
+		rec.figtalk = bf
+	Battle.db.battlefields[str(bf)] = rec
 
 
 ## 原版代码 + 轮回篇补丁 → 新代码 (补丁按顺序套; 位置对不上的跳过并警告, 以防提取数据版本不同)
@@ -297,6 +369,7 @@ func reload() -> void:
 		if m.status == "pending":
 			_load_mod(m)
 	_inject_items()
+	_inject_rinne_items()
 	for e in errors:
 		push_warning("MOD " + str(e))
 	if mods.size():
@@ -1279,6 +1352,9 @@ func uninstall(mod_id: String) -> bool:
 func apply(maps: Dictionary, people: Dictionary, item_names: Dictionary = {}) -> void:
 	for iid in items:   # 对白里的 %T物品号. 用这张表
 		item_names[str(iid)] = str(items[iid].get("name", ""))
+	if not State.is_swd4():
+		for iid in rinne_items:
+			item_names[str(iid)] = str(rinne_items[iid].name)
 	for mid in map_npcs:
 		if maps.has(mid):
 			maps[mid].get_or_add("npcs", []).append_array(map_npcs[mid])

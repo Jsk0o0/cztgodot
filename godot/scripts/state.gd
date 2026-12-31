@@ -503,7 +503,7 @@ func apply_carry() -> void:
 	tech_total = int(d.get("tech_total", tech))
 
 
-## 调试: --rinne-flags=救诗,镜中之梦  --rinne-bonds=shi:9,huan:9,yin:7  (测后面章节时预设前面章节的结果)
+## 调试: --rinne-flags=救诗,镜中之梦  --rinne-bonds=shi:9,huan:9,yin:7  --rinne-items=青铜甲片  (测后面章节时预设前面章节的结果)
 func apply_rinne_debug() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--rinne-flags="):
@@ -512,6 +512,11 @@ func apply_rinne_debug() -> void:
 					set_flag(int(Mods.rinne_flags[n]))
 				else:
 					push_warning("没有这个轮回篇旗标: " + n)
+		elif a.begins_with("--rinne-items="):   # 轮回篇道具 (名字)
+			for n in a.substr(14).split(","):
+				for k in Mods.rinne_items:
+					if str(Mods.rinne_items[k].name) == n:
+						give_item(int(k), 1)
 		elif a.begins_with("--set-flags="):   # 原版旗标号
 			for n in a.substr(12).split(","):
 				set_flag(int(n))

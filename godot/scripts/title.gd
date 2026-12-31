@@ -357,10 +357,10 @@ func _demo_rinne() -> void:
 	await get_tree().create_timer(3.0).timeout
 	_sel = ITEMS.find("start")
 	_choose()
-	while not _panel.find_children("*", "Button", true, false).any(func(b): return b.text == "轮回篇"):
+	while not _panel.find_children("*", "Button", true, false).any(func(b): return b.text == "轮之隙"):
 		await get_tree().process_frame
 	await get_tree().create_timer(2.5).timeout
-	var btn: Button = _panel.find_children("*", "Button", true, false).filter(func(b): return b.text == "轮回篇")[0]
+	var btn: Button = _panel.find_children("*", "Button", true, false).filter(func(b): return b.text == "轮之隙")[0]
 	btn.grab_focus()
 	Game.play_sound(0x21a)
 	await get_tree().create_timer(1.8).timeout
@@ -370,9 +370,9 @@ func _demo_rinne() -> void:
 func _ask_story() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
-	v.add_child(_body_label("梦醒之后，要走哪一条路？\n\n「轮回篇」是同人原创的二周目剧情：车芸带着梦的记忆重走一遍。"
+	v.add_child(_body_label("梦醒之后，要走哪一条路？\n\n「轮之隙」是同人原创的二周目剧情：车芸从太一之轮的缝隙里回到故事开头，这一次，她什么也不说破，只在暗中改变。"
 		+ "继承通关时的等级、技能、木甲术与法宝修练，道具和金钱不继承。"))
-	v.add_child(_button_row([["原版故事", _start_game.bind(false)], ["轮回篇", _start_game.bind(true)]]))
+	v.add_child(_button_row([["原版故事", _start_game.bind(false)], ["轮之隙", _start_game.bind(true)]]))
 	_open_panel("開始", v)
 
 

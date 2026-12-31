@@ -35,6 +35,7 @@ CAST = {
     '车芸': 'girl', '慕容诗': 'woman', '嬴诗': 'lady', '桓远之': 'young',
     '端木老人': 'old', '墨衡': 'old', '晋文公': 'old', '百里奚': 'old', '老者': 'old', '老人': 'old', '樵叟': 'old',
     '女子': 'woman', '水曜使者': 'woman', '木曜使者': 'woman', '慕舆柔': 'woman', '赢诗': 'lady',
+    '苻殷': 'woman', '女子声': 'woman', '狐狸大侠': 'girl', '狐戎老人': 'old',
     # 普通 NPC: 名字里看不出男女、但人名表里的名字明显是女性的
     '卡娜': 'woman', '水琳': 'woman', '齐姜': 'woman', '关美': 'woman', '娥氏': 'woman', '小娥': 'girl',
     '金铃': 'girl', '银铃': 'girl', '小雪': 'girl', '美美': 'girl', '牵牵': 'girl', '林香': 'woman',

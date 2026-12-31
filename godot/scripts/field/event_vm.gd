@@ -505,6 +505,12 @@ func _exec(ins: Array) -> void:
 		"if_bond_ge_goto":   # [羁绊, 值, 目标]
 			if State.bond(str(a[0])) >= int(a[1]):
 				_jump(int(a[2]))
+		"rinne_shroud":   # [角色, 1/0]: 蒙上黑布 (云狐披黑麻布, 原版没有这个模型)
+			var shr := _actor(int(a[0]))
+			if shr:
+				shr.set_shroud(int(a[1]) != 0)
+		"rinne_scale":   # [角色, d]: 显示倍数 1 + d / 100 (同黑龙 set_actor_scale; 苍之涛原版没有缩放指令)
+			field.set_actor_scale(int(a[0]), float(a[1]) / 100.0)
 		"deja":   # 既视感: 画面褪色 + 白光闪一下 [秒数]
 			await field.deja_vu(float(a[0]) if a.size() else 1.6)
 		"open_shop":
