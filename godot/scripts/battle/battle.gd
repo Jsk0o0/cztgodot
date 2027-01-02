@@ -3313,9 +3313,12 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	var er := _e33_r()
 	if er and settle:
 		var hits_foe := u.party and ts.any(func(x): return x is BattleUnit and not x.party)
+		var hits_ally := u.party and not hits_foe and ts.any(func(x): return x is BattleUnit and x.party)
 		var hits_party := not u.party and ts.any(func(x): return x is BattleUnit and x.party)
 		if hits_foe:
-			await er.run_attack_qte(u, not bool(rec.get("_normal", false)))
+			await er.run_action_qte(u, rec, false)
+		elif hits_ally:
+			await er.run_action_qte(u, rec, true)
 		elif hits_party:
 			er.begin_defense(u, ts, rec)
 	var a: Dictionary = db.atk.get(str(atk_id), {})
@@ -3403,10 +3406,15 @@ func apply_settle(att: BattleUnit, t: BattleUnit, rec: Dictionary, hit_result: i
 	var r := Formula.settle(att, t, rec, hit_result, crit)
 	if rec.has("_scale") and int(r.hp) > 0:
 		r.hp = maxi(1, int(r.hp) + Formula.amount(int(rec._scale), int(r.hp)))   # dmg × (1 + p0%)
-	if e33_react != null and Game.battle_e33() and int(r.hp) > 0 and att.party and not t.party:
-		var mult := e33_react.consume_attack_mult(att)
-		if not is_equal_approx(mult, 1.0):
-			r.hp = maxi(1, int(roundf(float(r.hp) * mult)))
+	if e33_react != null and Game.battle_e33() and att.party:
+		if int(r.hp) > 0 and not t.party:
+			var mult := e33_react.consume_attack_mult(att)
+			if not is_equal_approx(mult, 1.0):
+				r.hp = maxi(1, int(roundf(float(r.hp) * mult)))
+		elif int(r.hp) < 0 and t.party:
+			var hm := e33_react.consume_heal_mult(att)
+			if not is_equal_approx(hm, 1.0):
+				r.hp = mini(-1, int(roundf(float(r.hp) * hm)))
 	if OS.get_cmdline_user_args().has("--trace-events"):
 		print("SETTLE %s→%s hit=%d crit=%s atk=%d def=%d result=%s" % [att.name, t.name, hit_result, crit,
 			att.stat("atk"), t.stat("def"), str(r)])
