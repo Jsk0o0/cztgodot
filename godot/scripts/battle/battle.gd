@@ -1101,9 +1101,18 @@ func _player_turn_body(u: BattleUnit) -> void:
 		if hud.auto and not Game.demo and not test_auto() and not u.dead:   # 选指令中途按了自动 (指令环 / 清单 / 选目标都会退回这里)
 			await _player_auto(u)
 			return
-		var labels: Array = MAIN_CMDS[m]
-		var k := await hud.ring(labels, [not dead, not dead, true, true])
+		var labels: Array = MAIN_CMDS[m].duplicate()
+		var main_en: Array = [not dead, not dead, true, true]
+		var er_m := _e33_r()
+		if er_m != null and er_m.controllable_party().size() >= 2:
+			labels.append("合击")
+			main_en.append(not dead and er_m.synergy_ready())
+		var k := await hud.ring(labels, main_en)
 		match k:
+			4:
+				if await _pick_synergy(u):
+					return
+				continue
 			0:
 				var t: Variant = await _choose_target(u, 2, 0)
 				if t == null:
@@ -3286,6 +3295,9 @@ func _do_action(u: BattleUnit, r: Dictionary, ts: Array) -> void:
 func _do_defend(u: BattleUnit) -> void:
 	_combo_mark()
 	_end_turn_cam()
+	var er := _e33_r()
+	if er != null and u.party and not u.summon:
+		er.add_synergy(15.0)
 	u.defending_cmd = true
 	if u.actor.has_pose(3):
 		u.actor.play(3)
@@ -3293,6 +3305,203 @@ func _do_defend(u: BattleUnit) -> void:
 	u.defending_cmd = false
 	u.defending = true
 	await get_tree().create_timer(0.6).timeout
+
+
+# ---------------- 灵动战斗 · 双人/三人古风合击技 ----------------
+
+const E33_SYNERGIES := [
+	{
+		"id": 4, "name": "太一破苍穹", "banner": "太 一 破 苍 穹",
+		"sub": "三人终极合击 · 车芸 × 嬴诗 × 桓远之",
+		"members": [1, 2, 3], "scope": 1,
+		"note": "三人终极合击 · 敌全体 3 拍接力",
+		"desc": "车芸、嬴诗、桓远之依次特写接力三拍，全完美 190% 终极爆发并强力击退全体敌人",
+		"steps": [
+			{"member": 1, "glyph": "破", "skill": 6020, "aoe": false},
+			{"member": 2, "glyph": "斩", "skill": 6401, "aoe": true},
+			{"member": 3, "glyph": "阵", "skill": 6721, "aoe": true},
+		],
+	},
+	{
+		"id": 1, "name": "云狐剑影", "banner": "云 狐 剑 影",
+		"sub": "双人合击 · 车芸 × 嬴诗",
+		"members": [1, 2], "scope": 0,
+		"note": "车芸 × 嬴诗 · 破阵双连击",
+		"desc": "车芸驱动云狐突进破甲，嬴诗凌空斩落终结，全完美 175% 威力并大幅击退目标行动",
+		"steps": [
+			{"member": 1, "glyph": "破", "skill": 6020, "aoe": false},
+			{"member": 2, "glyph": "斩", "skill": 6421, "aoe": false},
+		],
+	},
+	{
+		"id": 2, "name": "风雷剑阵", "banner": "风 雷 剑 阵",
+		"sub": "双人合击 · 桓远之 × 嬴诗",
+		"members": [3, 2], "scope": 1,
+		"note": "桓远之 × 嬴诗 · 全体剑阵轰炸",
+		"desc": "桓远之施法降下五行法阵，嬴诗踏阵穿刺引爆全体，全完美 165% 全体重创",
+		"steps": [
+			{"member": 3, "glyph": "阵", "skill": 6704, "aoe": true},
+			{"member": 2, "glyph": "斩", "skill": 6401, "aoe": true},
+		],
+	},
+	{
+		"id": 3, "name": "机关奇门", "banner": "机 关 奇 门",
+		"sub": "双人合击 · 车芸 × 桓远之",
+		"members": [1, 3], "scope": 0,
+		"note": "车芸 × 桓远之 · 攻守一体",
+		"desc": "车芸机关重击破敌，桓远之吹箫回春，重创敌人同时为全队恢复大量生命灵体",
+		"steps": [
+			{"member": 1, "glyph": "破", "skill": 6020, "aoe": false},
+			{"member": 3, "glyph": "济", "skill": 6714, "aoe": true, "heal": true},
+		],
+	},
+]
+
+
+func _party_by_member(m: int) -> BattleUnit:
+	for x in units:
+		if x and x.party and not x.summon and not x.absent and not x.dead and int(x.member) == m:
+			return x
+	return null
+
+
+func _pick_synergy(u: BattleUnit) -> bool:
+	var er := _e33_r()
+	if er == null or not er.synergy_ready():
+		return false
+	var ready_members := {}
+	for cu in er.controllable_party():
+		ready_members[int(cu.member)] = true
+	var entries: Array = []
+	for syn in E33_SYNERGIES:
+		var ok := true
+		for mid in syn.members:
+			if not ready_members.has(int(mid)):
+				ok = false
+				break
+		if not ok:
+			continue
+		entries.append({
+			"id": int(syn.id), "name": str(syn.name), "right": "100%", "ok": true,
+			"note": str(syn.note), "desc": str(syn.desc),
+		})
+	if entries.is_empty():
+		return false
+	var pick: Variant = await hud.list("合击", [entries], -1)
+	if pick == null:
+		return false
+	var chosen: Dictionary = {}
+	for syn in E33_SYNERGIES:
+		if int(syn.id) == int(pick):
+			chosen = syn
+			break
+	if chosen.is_empty():
+		return false
+	var ts: Variant = await _choose_target(u, 2, int(chosen.scope))
+	if ts == null:
+		return false
+	await _do_synergy(u, chosen, ts if ts is Array else [ts])
+	return true
+
+
+func _e33_cutin_cam(m: int) -> void:
+	if not E33_TURN_CAM.has(m):
+		return
+	var ec: Array = E33_TURN_CAM[m]
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 3)
+		cam.set_speed(ch, 4)
+	cam.set_target(ec[0])
+	cam.set_angles(ec[1].x, ec[1].y, ec[1].z)
+	cam.set_distance(float(ec[2]) * 0.94)
+	cam.zoom_kt = float(ec[3]) + 0.5
+	cam.roll_target = float(ec[4]) - 0.8
+
+
+func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
+	var er := _e33_r()
+	if er == null:
+		return
+	_combo_mark()
+	er.consume_synergy()
+	_end_turn_cam()
+	hud_panel = false
+	Game.play_sound(527)
+	er.add_banner(str(syn.banner), str(syn.sub), er.VERMILION, 1.15, true)
+	await get_tree().create_timer(0.45).timeout
+	var steps: Array = syn.steps
+	var perf_cnt := 0
+	var good_cnt := 0
+	var cur_target: BattleUnit = ts[0] if ts.size() > 0 else null
+	for si in steps.size():
+		if result != "":
+			break
+		var st: Dictionary = steps[si]
+		var su := _party_by_member(int(st.member))
+		if su == null:
+			continue
+		var is_heal := bool(st.get("heal", false))
+		var step_ts: Array = []
+		if is_heal:
+			step_ts = alive(true)
+			if step_ts.is_empty():
+				continue
+		else:
+			var foes := alive(false)
+			if foes.is_empty():
+				break
+			if bool(st.get("aoe", false)):
+				step_ts = foes
+			else:
+				if cur_target == null or cur_target.dead or cur_target.absent:
+					cur_target = foes[0]
+				step_ts = [cur_target]
+		# 切换该段主角的 3/4 电影特写镜头 + 接力 QTE
+		_e33_cutin_cam(int(st.member))
+		if su.actor and su.actor.has_pose(READY_POSE):
+			su.actor.play(READY_POSE)
+		await get_tree().create_timer(0.24).timeout
+		var gr: String = await er.run_synergy_beat(su, str(syn.name), str(st.glyph), si, steps.size(), is_heal)
+		if gr == "perfect":
+			perf_cnt += 1
+		elif gr == "good":
+			good_cnt += 1
+		var base_m := 1.18 if steps.size() >= 3 else 1.25
+		var mult := base_m + (0.24 if gr == "perfect" else (0.10 if gr == "good" else 0.0))
+		if si == steps.size() - 1 and perf_cnt == steps.size():
+			mult = 1.90 if steps.size() >= 3 else (1.75 if int(syn.scope) == 0 else 1.65)
+		er.begin_synergy(mult)
+		var rec := obj(int(st.get("skill", 0)))
+		if rec.is_empty() or int(rec.get("atk_id", 0)) == 0:
+			await _do_attack(su, step_ts, gr == "perfect", true)
+		else:
+			_message("%s · %s" % [str(syn.name), str(rec.get("name", ""))])
+			await _run_atk(su, step_ts, rec, int(rec.get("atk_id", 0)), gr == "perfect")
+		if is_heal:
+			# 攻守一体合击的回春段: 额外为全队回复 HP/MP/SP
+			var hscale := 1.25 if gr == "perfect" else 1.0
+			for ally in alive(true):
+				var hp_add := maxi(80, int(roundf(float(ally.hp_max) * 0.30 * hscale)))
+				var mp_add := maxi(15, int(roundf(float(ally.mp_max) * 0.20 * hscale)))
+				var sp_add := maxi(15, int(roundf(float(ally.sp_max) * 0.20 * hscale)))
+				ally.hp = mini(ally.hp_max, ally.hp + hp_add)
+				ally.mp = mini(ally.mp_max, ally.mp + mp_add)
+				ally.sp = mini(ally.sp_max, ally.sp + sp_add)
+				hud.pop(ally, "heal", hp_add)
+				hud.pop(ally, "mp", mp_add)
+		er.end_synergy()
+		await get_tree().create_timer(0.16).timeout
+	if perf_cnt == steps.size() and result == "":
+		er.hitstop(0.08, true)
+		Game.play_sound(553)
+		for fe in alive(false):
+			fe.knock = int(fe.knock) + (400 if steps.size() >= 3 else 340)
+		var pct := 190 if steps.size() >= 3 else (175 if int(syn.scope) == 0 else 165)
+		er.add_banner("%s · 极" % str(syn.banner), "合击全完美 · 威力 %d%% · 敌方行动重创击退" % pct, er.GOLD_BRIGHT, 1.10, true)
+		await get_tree().create_timer(0.55).timeout
+	_default_cam_smooth()
+	hud_panel = true
 
 
 func _e33_r() -> BattleE33React:
@@ -3353,16 +3562,40 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 		rest_face(u)
 	aura_fade(u, true, 20)   # 0x44127d: 行动结束 (+0x19cc) 后光环以每帧 20 淡入
 	if er:
+		var can_followup := settle and bool(rec.get("_normal", false)) and u.party and not u.summon \
+			and not er._in_counter and not er._in_followup and not er._in_synergy and er._qte_last_perfect
 		er.reset_attack_mult()
+		if can_followup and result == "" and not u.dead:
+			var ft: BattleUnit = null
+			for x in ts:
+				if x is BattleUnit and not x.party and not x.dead and not x.absent:
+					ft = x
+					break
+			if ft != null:
+				# 普攻破极 → 弹出二段「追」字连招派生 QTE; 二段完美再解锁三段「绝」字绝杀终连!
+				var g1: String = await er.run_followup_qte(u, 1)
+				if g1 != "miss" and result == "" and not u.dead and not ft.dead:
+					er.begin_followup(u, ft, 1, g1)
+					await _do_attack(u, [ft], false, true)
+					er.end_followup()
+					if g1 == "perfect" and result == "" and not u.dead and not ft.dead:
+						var g2: String = await er.run_followup_qte(u, 2)
+						if g2 != "miss" and result == "" and not u.dead and not ft.dead:
+							er.begin_followup(u, ft, 2, g2)
+							await _do_attack(u, [ft], true, true)
+							er.end_followup()
 		if er.def_active:
 			var res := er.end_defense()
 			var is_j: bool = str(res.get("kind", "")) == "jump"
-			for cu in res.get("units", []):
+			var cunits: Array = res.get("units", [])
+			var ctot := cunits.size()
+			for ci in ctot:
+				var cu = cunits[ci]
 				if result != "" or u.dead or u.absent or cu.dead:
 					break
-				er.begin_counter(cu, u, is_j)
-				await get_tree().create_timer(0.28).timeout
-				await _do_attack(cu, [u], false, true)
+				er.begin_counter(cu, u, is_j, ci, ctot)
+				await get_tree().create_timer(0.28 if ci == 0 else 0.10).timeout
+				await _do_attack(cu, [u], ctot >= 2 and ci == ctot - 1, true)
 				er.end_counter()
 
 

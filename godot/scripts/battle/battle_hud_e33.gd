@@ -23,9 +23,9 @@ const MP_COL := Color(0.30, 0.58, 0.88, 0.96)
 const SP_COL := Color(0.88, 0.71, 0.28, 0.96)
 const JUJI_COL := Color(0.95, 0.46, 0.20, 0.96)
 
-## 主环显示顺序: 攻击(0) → 奇术/绝技(2) → 用器(3) → 防御(1), 对应快捷键 1/2/3/4
-const MAIN_ORDER := [0, 2, 3, 1]
-const MAIN_SUBTITLE := {0: "普攻", 2: "技·术", 3: "物·宝", 1: "守·蓄"}
+## 主环显示顺序: 攻击(0) → 奇术/绝技(2) → 用器(3) → 防御(1) (→ 合击(4), 仅灵动模式且≥2可控队员时显示), 对应快捷键 1/2/3/4/5
+const MAIN_ORDER := [0, 2, 3, 1, 4]
+const MAIN_SUBTITLE := {0: "普攻", 2: "技·术", 3: "物·宝", 1: "守·蓄", 4: "气势"}
 const SUB_ORDER := [0, 2, 3, 1]
 
 var hud: CanvasLayer
@@ -190,6 +190,43 @@ func draw_turn_order() -> void:
 		y += h + 5.0
 
 
+	# 右上角合击气势条 (仅灵动战斗且全队≥2名存活主角时显示)
+	draw_synergy_bar()
+
+
+func draw_synergy_bar() -> void:
+	if _bt == null or _bt.e33_react == null:
+		return
+	var er = _bt.e33_react
+	if er.controllable_party().size() < 2:
+		return
+	var rx := _R()
+	var w := 172.0
+	var h := 40.0
+	var x := 800.0 + rx - w - 16.0
+	var y := 16.0
+	var pct := clampf(float(er.synergy) / 100.0, 0.0, 1.0)
+	var full := pct >= 0.999
+	var pulse := 0.65 + 0.35 * absf(sin(hud._t * 5.2)) if full else 0.0
+	if full:
+		_draw_skew(Rect2(x - 3.0, y - 2.0, w + 6.0, h + 4.0), Color(0.95, 0.32, 0.16, 0.25 + 0.22 * pulse), Color(0, 0, 0, 0), 10.0, 0.0)
+	_draw_skew(Rect2(x, y, w, h), INK_DEEP, Color(1.0, 0.84, 0.44, 0.85 + 0.15 * pulse) if full else GOLD_DIM, 10.0, 2.0 if full else 1.3)
+	_draw_diamond(Vector2(x + 16.0, y + h * 0.5), 5.5 if full else 4.5, VERMILION if full else INK_SOFT, GOLD, 1.2)
+	var title := "合击就绪 [5]" if full else "合 击 · 气 势"
+	_str(title, Vector2(x + 28.0, y + 4.0), 13, Color(1.0, 0.88, 0.52, 1.0) if full else GOLD, false, Color(0, 0, 0, 0.85), true)
+	_str("%d%%" % int(roundf(pct * 100.0)), Vector2(x + w - 40.0, y + 5.0), 12, Color(1.0, 0.92, 0.62, 1.0) if full else PAPER_TEXT, false)
+	var bx := x + 28.0
+	var by := y + 25.0
+	var bw := w - 42.0
+	_c.draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, 9.0), GOLD_DIM, false, 1.0)
+	_c.draw_rect(Rect2(bx, by, bw, 7.0), BAR_BG)
+	if pct > 0.001:
+		var fill_col := Color(0.98, 0.48 + 0.25 * pulse, 0.20, 0.98) if full else Color(0.88, 0.58, 0.24, 0.95)
+		_c.draw_rect(Rect2(bx, by, bw * pct, 7.0), fill_col)
+		if full:
+			_c.draw_rect(Rect2(bx, by, bw, 2.5), Color(1.0, 0.95, 0.72, 0.55 + 0.35 * pulse))
+
+
 # ---------------- 顶部目标信息条 ----------------
 
 func draw_target() -> void:
@@ -223,13 +260,16 @@ func draw_target() -> void:
 
 # ---------------- 33 号古风斜向指令牌 (代替指令环) ----------------
 
-## 返回当前显示的指令下标顺序 (子环跳过空标签)
+## 返回当前显示的指令下标顺序 (子环跳过空标签; 主环动态支持第 5 槽「合击」)
 func ring_slots(ring: Dictionary) -> Array:
 	var out: Array = []
 	var order: Array = SUB_ORDER if bool(ring.get("sub", false)) else MAIN_ORDER
+	var n: int = (ring.labels as Array).size()
 	for k in order:
+		if k >= n:
+			continue
 		var lab := str(ring.labels[k])
-		if bool(ring.get("sub", false)) and lab == "":
+		if lab == "":
 			continue
 		out.append(k)
 	return out
@@ -238,12 +278,15 @@ func ring_slots(ring: Dictionary) -> Array:
 func ring_slot_rect(ring: Dictionary, idx: int, k: int) -> Rect2:
 	var rx := _R()
 	var t := float(ring.get("t", 0.0))
-	var slide := clampf((t - idx * 0.035) / 0.14, 0.0, 1.0)
+	var slide := clampf((t - idx * 0.032) / 0.14, 0.0, 1.0)
 	slide = 1.0 - pow(1.0 - slide, 3.0)   # easeOutCubic
 	var sel: bool = (k == int(ring.sel)) and str(ring.labels[k]) != "" and bool(ring.enabled[k])
-	var base_x := 536.0 + rx - idx * 10.0 + (1.0 - slide) * 48.0 - (14.0 if sel else 0.0)
-	var base_y := (172.0 if bool(ring.get("sub", false)) else 154.0) + idx * 52.0
-	return Rect2(base_x, base_y, 212.0 if sel else 196.0, 42.0)
+	var slots_n := ring_slots(ring).size()
+	var step_y := 46.0 if slots_n >= 5 else 52.0
+	var top_y := 130.0 if (not bool(ring.get("sub", false)) and slots_n >= 5) else (172.0 if bool(ring.get("sub", false)) else 154.0)
+	var base_x := 536.0 + rx - idx * 9.0 + (1.0 - slide) * 48.0 - (14.0 if sel else 0.0)
+	var base_y := top_y + idx * step_y
+	return Rect2(base_x, base_y, 214.0 if sel else 198.0, 39.0 if slots_n >= 5 else 42.0)
 
 
 func ring_hit(ring: Dictionary, mpos: Vector2) -> int:
@@ -273,7 +316,8 @@ func draw_ring(ring: Dictionary) -> void:
 	elif _bt.active:
 		header = "%s  ·  出招" % _bt.active.name
 	if header != "":
-		var hr := Rect2(534.0 + rx, 118.0 if not bool(ring.get("sub", false)) else 136.0, 186.0, 26.0)
+		var hy := 96.0 if (not bool(ring.get("sub", false)) and slots.size() >= 5) else (118.0 if not bool(ring.get("sub", false)) else 136.0)
+		var hr := Rect2(534.0 + rx, hy, 186.0, 26.0)
 		_draw_skew(hr, INK_DEEP, GOLD, 9.0, 1.2)
 		_c.draw_colored_polygon(_skew_poly(Rect2(hr.position.x, hr.position.y, 10.0, 26.0), 9.0), VERMILION)
 		_str(header, Vector2(hr.position.x + 18.0, hr.position.y + 4.0), 14, GOLD, false, Color(0, 0, 0, 0.8), true)
@@ -283,31 +327,40 @@ func draw_ring(ring: Dictionary) -> void:
 		var lab := str(ring.labels[k])
 		var en := lab != "" and bool(ring.enabled[k])
 		var sel := (k == int(ring.sel)) and en
+		var is_syn := (not bool(ring.get("sub", false))) and k == 4
 		var rect := ring_slot_rect(ring, i, k)
 		# 外发光与底部投影
 		_draw_skew(Rect2(rect.position + Vector2(3.0, 4.0), rect.size), Color(0, 0, 0, 0.42), Color(0, 0, 0, 0), 14.0, 0.0)
 		if sel:
 			_draw_skew(Rect2(rect.position - Vector2(3.0, 2.0), rect.size + Vector2(6.0, 4.0)), GOLD_GLOW, Color(0, 0, 0, 0), 14.0, 0.0)
-		var bg := BAMBOO_SEL if sel else (INK_BG if en else INK_SOFT)
-		var bd := GOLD if sel else (GOLD_DIM if en else Color(0.35, 0.30, 0.25, 0.5))
-		_draw_skew(rect, bg, bd, 14.0, 2.2 if sel else 1.2)
+		elif is_syn and en:
+			var sp := 0.24 + 0.18 * absf(sin(hud._t * 5.0))
+			_draw_skew(Rect2(rect.position - Vector2(3.0, 2.0), rect.size + Vector2(6.0, 4.0)), Color(0.95, 0.30, 0.14, sp), Color(0, 0, 0, 0), 14.0, 0.0)
+		var bg := BAMBOO_SEL if sel else ((Color(0.28, 0.08, 0.06, 0.92) if is_syn else INK_BG) if en else INK_SOFT)
+		var bd := GOLD if (sel or (is_syn and en)) else (GOLD_DIM if en else Color(0.35, 0.30, 0.25, 0.5))
+		_draw_skew(rect, bg, bd, 14.0, 2.2 if (sel or (is_syn and en)) else 1.2)
 		# 选中态右侧朱砂细竖纹 + 顶部金丝
-		if sel:
+		if sel or (is_syn and en):
 			_c.draw_line(rect.position + Vector2(18.0, 3.0), rect.position + Vector2(rect.size.x - 10.0, 3.0), GOLD, 1.2, true)
 			_c.draw_colored_polygon(_skew_poly(Rect2(rect.position.x + rect.size.x - 14.0, rect.position.y, 8.0, rect.size.y), 14.0), VERMILION)
-		# 左侧古铜菱形快捷键徽章 [1][2][3][4]
+		# 左侧古铜菱形快捷键徽章 [1][2][3][4][5]
 		var dc := Vector2(rect.position.x + 26.0, rect.position.y + rect.size.y * 0.5)
-		_draw_diamond(dc, 12.5 if sel else 11.0, VERMILION if sel else INK_DEEP, GOLD if en else GOLD_DIM, 1.6)
+		_draw_diamond(dc, 12.0 if sel else 10.5, VERMILION if (sel or (is_syn and en)) else INK_DEEP, GOLD if en else GOLD_DIM, 1.6)
 		_str(str(i + 1), dc - Vector2(0.0, 9.0), 14, PAPER_TEXT if en else MUTED_TEXT, true, Color(0, 0, 0, 0.6))
 		# 主指令文字 + 副标
-		var tc := BAMBOO_TEXT if sel else (PAPER_TEXT if en else MUTED_TEXT)
+		var tc := BAMBOO_TEXT if sel else ((Color(1.0, 0.90, 0.58, 1.0) if is_syn else PAPER_TEXT) if en else MUTED_TEXT)
 		var sh := Color(1, 0.96, 0.85, 0.35) if sel else Color(0, 0, 0, 0.85)
-		_str(lab if lab != "" else "──", Vector2(rect.position.x + 48.0, rect.position.y + 9.0), 22 if sel else 20, tc, false, sh, true)
+		_str(lab if lab != "" else "──", Vector2(rect.position.x + 48.0, rect.position.y + 8.0), 21 if sel else 19, tc, false, sh, true)
 		if not bool(ring.get("sub", false)) and MAIN_SUBTITLE.has(k):
-			var sub_col := Color(0.45, 0.30, 0.14, 0.9) if sel else Color(0.76, 0.64, 0.42, 0.8)
-			_str(str(MAIN_SUBTITLE[k]), Vector2(rect.position.x + rect.size.x - 54.0, rect.position.y + 15.0), 12, sub_col, false, Color(0, 0, 0, 0))
+			var stxt := str(MAIN_SUBTITLE[k])
+			if is_syn and _bt and _bt.e33_react != null:
+				stxt = "就绪!" if en else "%d%%" % int(roundf(float(_bt.e33_react.synergy)))
+			var sub_col := Color(0.45, 0.30, 0.14, 0.9) if sel else (Color(1.0, 0.86, 0.45, 0.95) if (is_syn and en) else Color(0.76, 0.64, 0.42, 0.8))
+			_str(stxt, Vector2(rect.position.x + rect.size.x - 54.0, rect.position.y + 13.0), 12, sub_col, false, Color(0, 0, 0, 0))
 	# 底部小提示
-	var hint_y := (172.0 if bool(ring.get("sub", false)) else 154.0) + slots.size() * 52.0 + 4.0
+	var step_y := 46.0 if slots.size() >= 5 else 52.0
+	var top_y := 130.0 if (not bool(ring.get("sub", false)) and slots.size() >= 5) else (172.0 if bool(ring.get("sub", false)) else 154.0)
+	var hint_y := top_y + slots.size() * step_y + 4.0
 	var hint := "按键 1-%d 直选 · 右键/Esc 返回" % slots.size() if bool(ring.get("sub", false)) else "按键 1-%d 直选 · ↑↓切换 · Enter确认" % slots.size()
 	_str(hint, Vector2(534.0 + rx - slots.size() * 6.0, hint_y), 11, Color(0.86, 0.78, 0.62, 0.82))
 

@@ -27,7 +27,7 @@ var game: Node
 
 # ---- 攻击 / 回复技能多拍 QTE 状态 ----
 var qte_active := false
-var qte_mode := "atk"          # "atk" 进攻 / "heal" 回复与辅助
+var qte_mode := "atk"          # "atk" 进攻 / "heal" 回复 / "followup" 连招派生 / "finisher" 绝杀终连 / "synergy" 合击接力
 var qte_beats := 1             # 总拍数: 普攻/回复 1 拍, 奇术/木甲 2 拍, 绝技/大招 3 拍
 var qte_beat_idx := 0          # 当前第几拍 (0-based)
 var qte_results: Array = []    # 每拍结果: "" / "perfect" / "good" / "miss"
@@ -40,6 +40,18 @@ var qte_heal_mult := 1.0       # 当前招式治疗倍率 (1.0 ~ 1.25)
 var qte_resolved := false
 var qte_resolve_t := 0.0
 var _qte_pressed := false
+var _qte_last_perfect := false
+var _qte_custom_glyph := ""
+var _qte_custom_tip := ""
+var _qte_custom_title := ""
+
+# ---- 连招派生 / 全队气势合击 / 协同反击状态 ----
+var synergy := 25.0            # 全队合击气势 (0~100, 满 100 可在主菜单 [5] 发动双人/三人合击技)
+var _in_followup := false
+var _followup_mult := 1.0
+var _in_synergy := false
+var _synergy_mult := 1.0
+var _coop_bonus := 0.0
 
 # ---- 敌方攻击即时防反状态 ----
 var def_active := false
@@ -80,9 +92,37 @@ func _args() -> PackedStringArray:
 func _unit_controllable(u) -> bool:
 	if u == null or not u.party or u.summon or u.dead or u.absent:
 		return false
-	# 昏睡(0x4) / 石化(0x8) / 冰冻(0x20) / 封魔不拦 / 混乱(0x10) / 麻痹(0x40) 不能主动格挡闪避
-	var bad := 0x4 | 0x8 | 0x10 | 0x20 | 0x40
+	# 睡眠(0x8) / 石化(0x10) / 混沌(0x800) 不能主动格挡闪避 (中毒/咒封/情绪仍可操作)
+	var bad := 0x8 | 0x10 | 0x800
 	return (int(u.status) & bad) == 0
+
+
+func controllable_party() -> Array:
+	var out: Array = []
+	if bt == null:
+		return out
+	for u in bt.units:
+		if _unit_controllable(u):
+			out.append(u)
+	return out
+
+
+func add_synergy(amt: float) -> void:
+	if amt <= 0.0:
+		return
+	var was_full := synergy >= 100.0
+	synergy = clampf(synergy + amt, 0.0, 100.0)
+	if not was_full and synergy >= 100.0 and controllable_party().size() >= 2:
+		game.play_sound(521)
+		add_banner("气 势 贯 虹", "全队合击就绪 · 主菜单按 [5] 发动", GOLD_BRIGHT, 0.95, false)
+
+
+func synergy_ready() -> bool:
+	return synergy >= 100.0 and controllable_party().size() >= 2
+
+
+func consume_synergy() -> void:
+	synergy = 0.0
 
 
 # ---------------- 每帧更新 (顿帧 / 冷却 / 预警 / 视觉特效) ----------------
@@ -229,7 +269,11 @@ func _refund_cost(u, rec: Dictionary, pct: float) -> String:
 func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 	qte_mult = 1.0
 	qte_heal_mult = 1.0
-	if _in_counter or u == null or not u.party or u.summon or bt.auto_pick():
+	_qte_last_perfect = false
+	_qte_custom_glyph = ""
+	_qte_custom_tip = ""
+	_qte_custom_title = ""
+	if _in_counter or _in_followup or _in_synergy or u == null or not u.party or u.summon or bt.auto_pick():
 		return
 	# 回复/辅助只给技能 (kind==3) 弹 QTE, 吃普通草药不打扰
 	if is_heal and int(rec.get("kind", 0)) != 3:
@@ -295,30 +339,37 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 	if is_heal:
 		if perfect_cnt > 0:
 			qte_heal_mult = 1.25
+			_qte_last_perfect = true
 			u.juji = mini(100, int(u.juji) + 10)
+			add_synergy(12.0)
 			var rf := _refund_cost(u, rec, 0.15)
 			var sub := "效用 125%  ·  蓄劲 +10" + ("  ·  " + rf if rf != "" else "")
 			add_banner("济 · 极", sub, JADE_BRIGHT, 0.78, false)
 		elif good_cnt > 0:
 			qte_heal_mult = 1.12
 			u.juji = mini(100, int(u.juji) + 5)
+			add_synergy(6.0)
 			add_banner("济 · 润", "效用 112%  ·  蓄劲 +5", JADE_HEAL, 0.65, false)
 		return
 	var all_perf := perfect_cnt == qte_beats
+	_qte_last_perfect = all_perf
 	if qte_beats == 1:
 		if perfect_cnt == 1:
 			qte_mult = 1.35
 			u.juji = mini(100, int(u.juji) + 12)
+			add_synergy(12.0)
 			add_banner("破 · 极", "威力 135%  ·  蓄劲 +12", GOLD_BRIGHT, 0.75, false)
 			hitstop(0.045, true)
 		elif good_cnt == 1:
 			qte_mult = 1.15
 			u.juji = mini(100, int(u.juji) + 5)
+			add_synergy(6.0)
 			add_banner("劲", "威力 115%  ·  蓄劲 +5", GOLD, 0.60, false)
 	elif qte_beats == 2:
 		if all_perf:
 			qte_mult = 1.45
 			u.juji = mini(100, int(u.juji) + 16)
+			add_synergy(18.0)
 			var rf2 := _refund_cost(u, rec, 0.15)
 			var sub2 := "威力 145%  ·  蓄劲 +16" + ("  ·  " + rf2 if rf2 != "" else "")
 			add_banner("二连 · 破极", sub2, GOLD_BRIGHT, 0.85, false)
@@ -327,11 +378,13 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 			qte_mult = 1.0 + perfect_cnt * 0.18 + good_cnt * 0.09
 			var j2 := perfect_cnt * 7 + good_cnt * 4
 			u.juji = mini(100, int(u.juji) + j2)
+			add_synergy(10.0)
 			add_banner("连 劲", "威力 %d%%  ·  蓄劲 +%d" % [int(roundf(qte_mult * 100.0)), j2], GOLD, 0.68, false)
 	else:
 		if all_perf:
 			qte_mult = 1.60
 			u.juji = mini(100, int(u.juji) + 22)
+			add_synergy(24.0)
 			var rf3 := _refund_cost(u, rec, 0.20)
 			var sub3 := "威力 160%  ·  蓄劲 +22" + ("  ·  " + rf3 if rf3 != "" else "")
 			add_banner("三连 · 破极", sub3, GOLD_BRIGHT, 0.92, false)
@@ -340,14 +393,181 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 			qte_mult = 1.0 + perfect_cnt * 0.16 + good_cnt * 0.08
 			var j3 := perfect_cnt * 6 + good_cnt * 3
 			u.juji = mini(100, int(u.juji) + j3)
+			add_synergy(12.0)
 			add_banner("连 劲", "威力 %d%%  ·  蓄劲 +%d" % [int(roundf(qte_mult * 100.0)), j3], GOLD, 0.72, false)
 
 
+## 普攻命中后的「连招派生 QTE」: stage=1 二段追击「追」, stage=2 三段绝杀终连「绝」
+func run_followup_qte(u, stage: int) -> String:
+	if _in_counter or _in_synergy or u == null or not u.party or u.summon or bt.auto_pick():
+		return "miss"
+	var is_fin := stage >= 2
+	qte_mode = "finisher" if is_fin else "followup"
+	qte_beats = 1
+	qte_beat_idx = 0
+	qte_results = [""]
+	_qte_custom_glyph = "绝" if is_fin else "追"
+	_qte_custom_title = "绝杀终连 · 三段" if is_fin else "连招派生 · 二段"
+	_qte_custom_tip = "[Space / 左键] 绝杀拍！" if is_fin else "[Space / 左键] 追击连招！"
+	qte_active = true
+	qte_t = 0.0
+	qte_target = 0.38 if is_fin else 0.44
+	qte_dur = qte_target + 0.19
+	qte_grade = ""
+	qte_resolved = false
+	qte_resolve_t = 0.0
+	_qte_pressed = false
+	var auto_qte: bool = game.battle_e33_auto_qte()
+	var scale := 1.30 if game.battle_e33_relaxed() else 1.0
+	var tree: SceneTree = bt.get_tree()
+	game.play_sound(527 if is_fin else game.SFX_UI_SELECT)
+	while qte_active:
+		await tree.process_frame
+		var dt := tree.root.get_process_delta_time()
+		if not qte_resolved:
+			qte_t += dt
+			if auto_qte and qte_t >= qte_target:
+				_qte_pressed = true
+			if _qte_pressed:
+				_qte_pressed = false
+				var diff := absf(qte_t - qte_target)
+				if diff <= 0.088 * scale:
+					qte_grade = "perfect"
+					game.play_sound(553)
+					bursts.append({"pos": Vector2(400.0, 350.0), "col": VERMILION if is_fin else GOLD_BRIGHT, "t": 0.0, "dur": 0.34, "parry": true})
+				elif diff <= 0.175 * scale:
+					qte_grade = "good"
+					game.play_sound(game.SFX_UI_OK)
+					bursts.append({"pos": Vector2(400.0, 350.0), "col": GOLD, "t": 0.0, "dur": 0.24, "parry": false})
+				else:
+					qte_grade = "miss"
+				qte_results[0] = qte_grade
+				qte_resolved = true
+				qte_resolve_t = 0.0
+			elif qte_t >= qte_dur:
+				qte_grade = "miss"
+				qte_results[0] = "miss"
+				qte_resolved = true
+				qte_resolve_t = 0.08
+		else:
+			qte_resolve_t += dt
+			if qte_resolve_t >= (0.14 if qte_grade != "miss" else 0.08):
+				break
+	qte_active = false
+	_qte_custom_glyph = ""
+	_qte_custom_tip = ""
+	_qte_custom_title = ""
+	return qte_grade
+
+
+func begin_followup(u, target, stage: int, grade: String) -> void:
+	_in_followup = true
+	if stage >= 2:
+		_followup_mult = 1.35 if grade == "perfect" else 1.05
+		u.juji = mini(100, int(u.juji) + 15)
+		add_synergy(18.0)
+		if target and not target.dead:
+			target.knock = int(target.knock) + 240
+		hitstop(0.065, true)
+		add_banner("绝 杀 · 终 连", "%s 三段终结 · 威力 %d%% · 行动击退" % [u.name, int(roundf(_followup_mult * 100.0))], VERMILION, 0.95, true)
+	else:
+		_followup_mult = 0.92 if grade == "perfect" else 0.75
+		u.juji = mini(100, int(u.juji) + 10)
+		add_synergy(12.0)
+		if target and not target.dead:
+			target.knock = int(target.knock) + 120
+		hitstop(0.042, false)
+		add_banner("连 招 · 二 段", "%s 乘势追击 · 蓄劲 +10" % u.name, GOLD_BRIGHT, 0.72, false)
+
+
+func end_followup() -> void:
+	_in_followup = false
+	_followup_mult = 1.0
+
+
+## 合击技单拍接力 QTE (配合每段角色特写)
+func run_synergy_beat(u, title: String, glyph: String, step_idx: int, total_steps: int, is_heal := false) -> String:
+	if u == null or bt.auto_pick():
+		return "perfect"
+	qte_mode = "heal" if is_heal else "synergy"
+	qte_beats = total_steps
+	qte_beat_idx = step_idx
+	if step_idx == 0 or qte_results.size() != total_steps:
+		qte_results = []
+		for _i in total_steps:
+			qte_results.append("")
+	_qte_custom_glyph = glyph
+	_qte_custom_title = "%s · %s" % [title, u.name]
+	_qte_custom_tip = "[Space / 左键] 合击接力 (%d/%d)" % [step_idx + 1, total_steps]
+	qte_active = true
+	qte_t = 0.0
+	qte_target = maxf(0.38, 0.48 - step_idx * 0.04)
+	qte_dur = qte_target + 0.22
+	qte_grade = ""
+	qte_resolved = false
+	qte_resolve_t = 0.0
+	_qte_pressed = false
+	var auto_qte: bool = game.battle_e33_auto_qte()
+	var scale := 1.30 if game.battle_e33_relaxed() else 1.0
+	var tree: SceneTree = bt.get_tree()
+	game.play_sound(527)
+	while qte_active:
+		await tree.process_frame
+		var dt := tree.root.get_process_delta_time()
+		if not qte_resolved:
+			qte_t += dt
+			if auto_qte and qte_t >= qte_target:
+				_qte_pressed = true
+			if _qte_pressed:
+				_qte_pressed = false
+				var diff := absf(qte_t - qte_target)
+				if diff <= 0.095 * scale:
+					qte_grade = "perfect"
+					game.play_sound(553 if not is_heal else 521)
+					bursts.append({"pos": Vector2(400.0, 350.0), "col": JADE_BRIGHT if is_heal else VERMILION, "t": 0.0, "dur": 0.34, "parry": true})
+				elif diff <= 0.185 * scale:
+					qte_grade = "good"
+					game.play_sound(game.SFX_UI_OK)
+					bursts.append({"pos": Vector2(400.0, 350.0), "col": JADE_HEAL if is_heal else GOLD, "t": 0.0, "dur": 0.24, "parry": false})
+				else:
+					qte_grade = "miss"
+				qte_results[step_idx] = qte_grade
+				qte_resolved = true
+				qte_resolve_t = 0.0
+			elif qte_t >= qte_dur:
+				qte_grade = "miss"
+				qte_results[step_idx] = "miss"
+				qte_resolved = true
+				qte_resolve_t = 0.10
+		else:
+			qte_resolve_t += dt
+			if qte_resolve_t >= 0.16:
+				break
+	qte_active = false
+	_qte_custom_glyph = ""
+	_qte_custom_tip = ""
+	_qte_custom_title = ""
+	return qte_grade
+
+
+func begin_synergy(mult: float) -> void:
+	_in_synergy = true
+	_synergy_mult = mult
+
+
+func end_synergy() -> void:
+	_in_synergy = false
+	_synergy_mult = 1.0
+
+
 func consume_attack_mult(att) -> float:
+	if _in_synergy and att and att.party:
+		return _synergy_mult
+	if _in_followup and att and att.party:
+		return _followup_mult
 	if _in_counter and att and att.party:
-		if _counter_is_jump:
-			return 1.70 if int(att.member) == 2 else 1.55
-		return 1.65 if int(att.member) == 2 else 1.45
+		var base_c := (1.70 if int(att.member) == 2 else 1.55) if _counter_is_jump else (1.65 if int(att.member) == 2 else 1.45)
+		return base_c + _coop_bonus
 	if att and att.party:
 		return qte_mult
 	return 1.0
@@ -467,10 +687,11 @@ func _on_jump_success(t) -> void:
 	bursts.append({"pos": sp, "col": GOLD_BRIGHT, "t": 0.0, "dur": 0.40, "parry": true})
 	var j_gain := 20 if int(t.member) == 1 else 15
 	t.juji = mini(100, int(t.juji) + j_gain)
-	# 全体同跃时避免叠三条横幅
+	# 全体同跃时避免叠三条横幅与重复刷满气势
 	for b in banners:
 		if str(b.text) == "腾  跃" and float(b.t) < 0.15:
 			return
+	add_synergy(20.0)
 	add_banner("腾  跃", "蓄劲 +%d  ·  凌空反劈就绪" % j_gain, GOLD_BRIGHT, 0.80, false)
 
 
@@ -510,6 +731,7 @@ func _on_parry_success(t) -> void:
 	if sp_gain > 0:
 		t.sp = mini(int(t.sp_max), int(t.sp) + sp_gain)
 		bt.hud.pop(t, "sp", sp_gain)
+	add_synergy(22.0)
 	var sub := "蓄劲 +%d" % j_gain
 	if mp_gain > 0:
 		sub += "  ·  灵力 +%d" % mp_gain
@@ -524,6 +746,7 @@ func _on_dodge_success(t, perfect: bool) -> void:
 	var sp := _unit_screen(t)
 	bursts.append({"pos": sp, "col": CYAN_DODGE if not perfect else GOLD, "t": 0.0, "dur": 0.34, "parry": false})
 	if perfect:
+		add_synergy(12.0)
 		var j_gain := 12 if int(t.member) == 1 else (8 if int(t.member) == 2 else 6)
 		t.juji = mini(100, int(t.juji) + j_gain)
 		var sub := "蓄劲 +%d" % j_gain
@@ -534,6 +757,7 @@ func _on_dodge_success(t, perfect: bool) -> void:
 			sub += "  ·  灵力 +%d" % mg
 		add_banner("极  闪", sub, CYAN_DODGE, 0.72, false)
 	else:
+		add_synergy(5.0)
 		add_banner("闪  避", "身法避开", PAPER, 0.58, false)
 
 
@@ -549,31 +773,47 @@ func _sidestep_visual(u, dist: float, dur: float) -> void:
 	tw.tween_property(a, "global_position", home_w, dur * 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 
 
-## 结束本轮防守, 返回 {kind: "parry"|"jump", units: [...]} (整段全格挡触发破招反击; 腾跃成功触发凌空反劈)
+## 结束本轮防守, 返回 {kind: "parry"|"jump", units: [...], coop: bool}
+## 全体技下 ≥2 人共同完美格挡/腾跃时自动升级为「全队协同反击」!
 func end_defense() -> Dictionary:
-	var out := {"kind": "", "units": []}
+	var out := {"kind": "", "units": [], "coop": false}
 	if def_active and def_attacker != null and not def_attacker.dead and not def_attacker.absent:
 		if def_is_jump:
 			for t in def_targets:
 				if int(jump_hits.get(t, 0)) > 0 and int(took_hits.get(t, 0)) == 0 and _unit_controllable(t):
 					out.kind = "jump"
 					(out.units as Array).append(t)
-					break   # 全体同跃由领衔一人发动凌空反劈, 节奏紧凑不拖沓
 		else:
 			for t in def_targets:
 				if int(parry_hits.get(t, 0)) > 0 and int(took_hits.get(t, 0)) == 0 and _unit_controllable(t):
 					out.kind = "parry"
 					(out.units as Array).append(t)
+	out.coop = (out.units as Array).size() >= 2
 	def_active = false
 	def_is_jump = false
 	warnings.clear()
 	return out
 
 
-func begin_counter(u, att, is_jump := false) -> void:
+func begin_counter(u, att, is_jump := false, coop_idx := -1, coop_total := 1) -> void:
 	_in_counter = true
 	_counter_is_jump = is_jump
+	_coop_bonus = 0.20 if coop_total >= 2 else 0.0
 	game.play_sound(553)
+	if coop_total >= 2:
+		if coop_idx <= 0:
+			hitstop(0.085, true)
+			add_synergy(25.0)
+			if is_jump:
+				add_banner("全 军 凌 空 破", "%d人协同腾跃反杀 · 威力 +20%% · 强力击退" % coop_total, GOLD_BRIGHT, 1.20, true)
+			else:
+				var title := "三 才 齐 反" if coop_total >= 3 else "协 同 破 招"
+				add_banner(title, "%d人合力反击 · 威力 +20%% · 强力击退" % coop_total, VERMILION, 1.20, true)
+			if att and not att.dead:
+				att.knock = int(att.knock) + 450
+		else:
+			hitstop(0.040, false)
+		return
 	hitstop(0.075, true)
 	if is_jump:
 		var jp := 170 if int(u.member) == 2 else 155
@@ -590,6 +830,7 @@ func begin_counter(u, att, is_jump := false) -> void:
 func end_counter() -> void:
 	_in_counter = false
 	_counter_is_jump = false
+	_coop_bonus = 0.0
 
 
 func add_banner(text: String, sub: String, col: Color, dur := 0.85, big := false) -> void:
@@ -637,13 +878,25 @@ func _draw_qte(c: Control) -> void:
 	var ctr := Vector2(400.0, 350.0)
 	var inner_r := 32.0
 	var is_heal := qte_mode == "heal"
-	var main_col := JADE_HEAL if is_heal else GOLD
-	var bright_col := JADE_BRIGHT if is_heal else GOLD_BRIGHT
+	var is_crimson := qte_mode in ["finisher", "synergy"]
+	var main_col := JADE_HEAL if is_heal else (VERMILION if is_crimson else GOLD)
+	var bright_col := JADE_BRIGHT if is_heal else (GOLD_BRIGHT if not is_crimson else Color(1.0, 0.45, 0.25, 1.0))
+	# 自定义小标题牌 (连招派生 / 绝杀终连 / 合击技名称)
+	if _qte_custom_title != "":
+		var tw := 210.0
+		var ty := ctr.y - inner_r - (48.0 if qte_beats > 1 else 36.0)
+		var pts := PackedVector2Array([
+			Vector2(ctr.x - tw * 0.5 + 8.0, ty), Vector2(ctr.x + tw * 0.5, ty),
+			Vector2(ctr.x + tw * 0.5 - 8.0, ty + 22.0), Vector2(ctr.x - tw * 0.5, ty + 22.0),
+		])
+		c.draw_colored_polygon(pts, INK_DEEP)
+		c.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), main_col, 1.4, true)
+		_str(c, _qte_custom_title, Vector2(ctr.x, ty + 3.0), 13, bright_col, true, true)
 	# 多拍节拍珠 (位于菱形靶环正上方: 2 拍 / 3 拍一眼看清进度)
 	if qte_beats > 1:
 		var step := 22.0
 		var x0 := ctr.x - (qte_beats - 1) * step * 0.5
-		var py := ctr.y - inner_r - 22.0
+		var py := ctr.y - inner_r - 20.0
 		for i in qte_beats:
 			var pc := Vector2(x0 + i * step, py)
 			var res := str(qte_results[i]) if i < qte_results.size() else ""
@@ -651,28 +904,28 @@ func _draw_qte(c: Control) -> void:
 			var fill := bright_col if res == "perfect" else (main_col if res == "good" else (Color(0.35, 0.32, 0.28, 0.6) if res == "miss" else INK_DEEP))
 			var bd := bright_col if (cur or res == "perfect") else GOLD_DIM
 			_diamond(c, pc, 7.0 if cur else 5.5, fill, bd, 1.8 if cur else 1.2)
-	# 背景深墨光晕 + 内古铜/翠金靶环
+	# 背景深墨光晕 + 内古铜/翠金/朱砂靶环
 	_diamond(c, ctr, inner_r + 6.0, Color(0.04, 0.03, 0.02, 0.55), GOLD_DIM, 1.2)
-	_diamond(c, ctr, inner_r, Color(0.08, 0.06, 0.04, 0.78), main_col, 2.4)
+	_diamond(c, ctr, inner_r, Color(0.08, 0.06, 0.04, 0.78), main_col, 2.6 if is_crimson else 2.4)
 	if not qte_resolved:
 		var ratio := clampf(1.0 - qte_t / maxf(qte_target, 0.01), -0.35, 1.0)
 		var outer_r := inner_r + maxf(ratio, -0.25) * 76.0
 		var near_hit := absf(qte_t - qte_target) <= 0.095
-		var ring_col := bright_col if near_hit else Color(main_col.r, main_col.g, main_col.b, 0.92)
-		_diamond(c, ctr, maxf(14.0, outer_r), Color(0, 0, 0, 0), ring_col, 3.2 if near_hit else 2.2)
+		var ring_col := GOLD_BRIGHT if near_hit else Color(main_col.r, main_col.g, main_col.b, 0.94)
+		_diamond(c, ctr, maxf(14.0, outer_r), Color(0, 0, 0, 0), ring_col, 3.4 if near_hit else 2.4)
 		# 外环四角旋转光钉
 		for k in 4:
-			var ang := k * PI * 0.5 + qte_t * 2.4
+			var ang := k * PI * 0.5 + qte_t * (3.2 if is_crimson else 2.4)
 			var p := ctr + Vector2(cos(ang), sin(ang)) * maxf(16.0, outer_r)
-			_diamond(c, p, 3.5, bright_col if near_hit else main_col, Color(0, 0, 0, 0), 0.0)
-		var glyph := "济" if is_heal else ("连" if qte_beats > 1 and qte_beat_idx > 0 else "破")
-		_str(c, glyph, ctr - Vector2(0.0, 14.0), 22, bright_col if near_hit else PAPER)
-		var tip := "[Space / 左键] (%d/%d)" % [qte_beat_idx + 1, qte_beats] if qte_beats > 1 else "[Space / 左键]"
+			_diamond(c, p, 3.8 if is_crimson else 3.5, GOLD_BRIGHT if near_hit else main_col, Color(0, 0, 0, 0), 0.0)
+		var glyph := _qte_custom_glyph if _qte_custom_glyph != "" else ("济" if is_heal else ("连" if qte_beats > 1 and qte_beat_idx > 0 else "破"))
+		_str(c, glyph, ctr - Vector2(0.0, 14.0), 22, GOLD_BRIGHT if near_hit else PAPER)
+		var tip := _qte_custom_tip if _qte_custom_tip != "" else ("[Space / 左键] (%d/%d)" % [qte_beat_idx + 1, qte_beats] if qte_beats > 1 else "[Space / 左键]")
 		_str(c, tip, ctr + Vector2(0.0, inner_r + 12.0), 12, BAMBOO, true, false)
 	else:
-		var col := bright_col if qte_grade == "perfect" else (main_col if qte_grade == "good" else Color(0.6, 0.55, 0.5, 0.7))
-		var lab := ("济" if is_heal else "极") if qte_grade == "perfect" else (("润" if is_heal else "劲") if qte_grade == "good" else "──")
-		_diamond(c, ctr, inner_r + 4.0, Color(col.r, col.g, col.b, 0.25), col, 2.8)
+		var col := GOLD_BRIGHT if (qte_grade == "perfect" and not is_heal) else (bright_col if qte_grade == "perfect" else (main_col if qte_grade == "good" else Color(0.6, 0.55, 0.5, 0.7)))
+		var lab := ("济" if is_heal else ("绝" if is_crimson else "极")) if qte_grade == "perfect" else (("润" if is_heal else "劲") if qte_grade == "good" else "──")
+		_diamond(c, ctr, inner_r + 4.0, Color(col.r, col.g, col.b, 0.28), col, 2.8)
 		_str(c, lab, ctr - Vector2(0.0, 14.0), 24, col)
 
 

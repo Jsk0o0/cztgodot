@@ -645,10 +645,11 @@ func _draw_target() -> void:
 ## labels[k] 为空 = 空格子; enabled[k] = false 画成不可用。sub = 子环 (中心按钮写 center 文字)
 func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 	_drop_clicks()
+	var n := labels.size()
 	var sel := 0
-	while sel < 4 and (str(labels[sel]) == "" or not enabled[sel]):
+	while sel < n and (str(labels[sel]) == "" or not enabled[sel]):
 		sel += 1
-	sel = sel % 4
+	sel = sel % maxi(n, 1)
 	_ring = {"labels": labels, "enabled": enabled, "sub": sub, "center": center, "sel": sel, "t": 0.0}
 	_ring_keys.clear()
 	_e33_shortcut = -1
@@ -732,12 +733,13 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 
 
 func _usable(k: int) -> bool:
-	return str(_ring.labels[k]) != "" and bool(_ring.enabled[k])
+	return k >= 0 and k < (_ring.labels as Array).size() and str(_ring.labels[k]) != "" and bool(_ring.enabled[k])
 
 
 func _step(k: int, d: int) -> int:
-	for i in 4:
-		k = (k + d + 4) % 4
+	var n: int = (_ring.labels as Array).size()
+	for i in n:
+		k = (k + d + n) % n
 		if _usable(k):
 			return k
 	return k
@@ -1160,7 +1162,7 @@ func _input(e: InputEvent) -> void:
 			if e.is_action(act):
 				Game.kb_mode = true
 	if e is InputEventKey and e.pressed and not e.echo:
-		if _e33_on() and not _ring.is_empty() and e.keycode in [KEY_1, KEY_2, KEY_3, KEY_4]:
+		if _e33_on() and not _ring.is_empty() and e.keycode in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5]:
 			_e33_shortcut = e.keycode - KEY_1
 			Game.kb_mode = true
 			get_viewport().set_input_as_handled()
