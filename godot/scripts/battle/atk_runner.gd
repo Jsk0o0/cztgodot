@@ -16,6 +16,7 @@ var targets: Array = []          # [BattleUnit]
 ## false = 只演出不结算 (法宝、起咒、开场演出): 目标照常给镜头 0x2a / 特效「对目标」/ 移动用, 只是 d / e 记号和 hit 不结算、不播受击
 ## (以前不结算的做法是把目标清空, 0x2a 对准目标失效 —— 火眼金睛的镜头停在开场位置, 车芸本体离镜头不到 2 米, 脸被近裁剪面切掉, 露出后脑勺的头发内侧)
 var settle := true
+var stay_close := false   # 灵动战斗贴身连招: 招式结束后留在敌前不自动跳回原位
 var act: Dictionary = {}         # 动作记录 (武器 / 法术 / 道具)
 var crit := false
 var steps: Array = []
@@ -397,17 +398,18 @@ func run() -> void:
 	for t in targets:
 		if not settled.has(t):
 			_settle(t, "d")
-	# 跳回原位
-	if caster.actor and caster.actor.gpos.distance_to(caster.home) > 5.0:
-		# 默认跳回动作 0x39; 若它不在本体模型组里 (云狐 ACT 11 的 0x39 是法术模型组, 会变成另一种形态) 改用 0x3c
-		var back := 0x39
-		var ps: Dictionary = caster.actor.meta.get("poses", {})
-		var g0 := int(ps.get("0", {}).get("g", 0))
-		if not ps.has(str(back)) or int(ps[str(back)].get("g", 0)) != g0:
-			back = 0x3c if ps.has("60") and int(ps["60"].get("g", 0)) == g0 else 0
-		await _move({"to": "home", "pose": back})
-	if caster.actor:
-		caster.actor.set_facing(caster.facing)
+	# 跳回原位 (灵动战斗贴身连招期间保持留在敌前, 待连段结束再回位)
+	if not stay_close:
+		if caster.actor and caster.actor.gpos.distance_to(caster.home) > 5.0:
+			# 默认跳回动作 0x39; 若它不在本体模型组里 (云狐 ACT 11 的 0x39 是法术模型组, 会变成另一种形态) 改用 0x3c
+			var back := 0x39
+			var ps: Dictionary = caster.actor.meta.get("poses", {})
+			var g0 := int(ps.get("0", {}).get("g", 0))
+			if not ps.has(str(back)) or int(ps[str(back)].get("g", 0)) != g0:
+				back = 0x3c if ps.has("60") and int(ps["60"].get("g", 0)) == g0 else 0
+			await _move({"to": "home", "pose": back})
+		if caster.actor:
+			caster.actor.set_facing(caster.facing)
 	finished.emit()
 
 

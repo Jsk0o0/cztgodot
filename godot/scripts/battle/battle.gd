@@ -3479,7 +3479,7 @@ func _e33_guard_followup(target: BattleUnit) -> void:
 	er.end_synergy()
 
 
-## 贴身连招拆解移动步骤: 剥离起手奔赴/收招回位步骤, 实现零停顿原地连斩
+## 贴身连招拆解移动步骤: 用空指令占位剥离起手奔赴/收招回位 (保持所有 if_hit / branch 跳转下标不变)
 static func _e33_strip_moves(steps: Array, skip_approach: bool, stay_close: bool) -> Dictionary:
 	var out: Array = []
 	var ret: Array = []
@@ -3488,9 +3488,11 @@ static func _e33_strip_moves(steps: Array, skip_approach: bool, stay_close: bool
 		if st is Dictionary and str(st.get("t", "")) == "move":
 			var to_s := str(st.get("to", ""))
 			if skip_approach and to_s == "target":
+				out.append({"t": "nop"})
 				continue
 			if stay_close and to_s == "home":
 				ret.append(st)
+				out.append({"t": "nop"})
 				continue
 		out.append(st)
 	return {"steps": out, "ret": ret}
@@ -3694,7 +3696,13 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 			{"t": "afterimage", "on": true, "args": [2, 8], "argb": ghost_argb},
 			{"t": "trail", "on": true, "alpha": 165, "rgb": trail_rgb, "len": 10},
 		]
-		wrapped.append_array(steps)
+		for st0 in steps:
+			if st0 is Dictionary and st0.has("to") and st0.to is int:
+				var sd: Dictionary = st0.duplicate()
+				sd["to"] = int(sd["to"]) + 2
+				wrapped.append(sd)
+			else:
+				wrapped.append(st0)
 		wrapped.append({"t": "afterimage", "on": false, "args": [2, 8], "argb": ghost_argb})
 		wrapped.append({"t": "trail", "on": false, "alpha": 0, "rgb": [0, 0, 0], "len": 8})
 		steps = wrapped
@@ -3703,10 +3711,13 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	run.caster = u
 	run.targets = ts
 	run.settle = settle
+	run.stay_close = stay_cl or will_melee_combo
 	run.act = rec
 	run.crit = crit
 	run.steps = steps
 	add_child(run)
+	if skip_app and u.actor != null and ts.size() > 0 and ts[0] is BattleUnit:
+		u.actor.face_point((ts[0] as BattleUnit).pos())
 	face(u, 1)
 	_before_atk(u)
 	_end_turn_cam()
