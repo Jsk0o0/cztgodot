@@ -3461,6 +3461,8 @@ func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 		_e33_cutin_cam(int(st.member))
 		if su.actor and su.actor.has_pose(READY_POSE):
 			su.actor.play(READY_POSE)
+		if su.figure and is_instance_valid(su.figure) and su.figure.has_pose(READY_POSE):
+			su.figure.play(READY_POSE)
 		await get_tree().create_timer(0.24).timeout
 		var gr: String = await er.run_synergy_beat(su, str(syn.name), str(st.glyph), si, steps.size(), is_heal)
 		if gr == "perfect":

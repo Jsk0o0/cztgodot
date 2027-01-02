@@ -44,6 +44,7 @@ var _qte_last_perfect := false
 var _qte_custom_glyph := ""
 var _qte_custom_tip := ""
 var _qte_custom_title := ""
+var _qte_tween: Tween = null
 
 # ---- 连招派生 / 全队气势合击 / 协同反击状态 ----
 var synergy := 25.0            # 全队合击气势 (0~100, 满 100 可在主菜单 [5] 发动双人/三人合击技)
@@ -170,9 +171,67 @@ func cleanup() -> void:
 	if _shake_left > 0.0 and bt and bt.cam:
 		bt.cam.shake(false)
 		_shake_left = 0.0
+	if _qte_tween != null and _qte_tween.is_valid():
+		_qte_tween.kill()
+	_qte_tween = null
 	qte_active = false
 	def_active = false
 	warnings.clear()
+
+
+# ---------------- QTE 期间 3D 角色蓄势与敲击动作联动 ----------------
+
+## QTE 每拍开始时给施法者 (特别是云狐 + 车芸本体) 播明确的蓄势起势动作, 避免停在待机或回位末帧显得僵直
+func _qte_pose_start(u, is_heal := false, beat_idx := 0) -> void:
+	if u == null or u.actor == null:
+		return
+	var a = u.actor
+	if int(u.member) == 1:
+		# 云狐 (act_11): pose 20 (大幅蓄势起势, 无 xform 翻转) / pose 15 (聚气循环) 交替; 车芸本体同步挥手指挥 (pose 21)
+		var q := 15 if (is_heal or beat_idx % 2 == 1) else 20
+		if a.has_pose(q):
+			a.play(q)
+		elif a.has_pose(50):
+			a.play(50)
+		if u.figure and is_instance_valid(u.figure):
+			var fq := 15 if is_heal else (21 if beat_idx % 2 == 0 else 20)
+			if u.figure.has_pose(fq):
+				u.figure.play(fq)
+		return
+	var q2 := 15 if (is_heal or beat_idx % 2 == 1) else 20
+	if a.has_pose(q2):
+		a.play(q2)
+	elif a.has_pose(50):
+		a.play(50)
+
+
+## 敲中 QTE 瞬间: 角色做出干脆利落的蓄力前压/轻跃微动, 云狐同步小跃蓄扑 + 车芸挥手呼应
+func _qte_pose_hit(u, is_perfect: bool, is_heal := false) -> void:
+	if u == null or u.actor == null:
+		return
+	var a = u.actor
+	if _qte_tween != null and _qte_tween.is_valid():
+		_qte_tween.kill()
+	var home_w: Vector3 = bt.to_world(u.home)
+	var fwd := Vector3(0.0, 0.24 if is_perfect else 0.10, 0.34 if not is_heal else 0.0)
+	if int(u.member) == 1:
+		fwd = Vector3(0.0, 0.32 if is_perfect else 0.14, 0.42 if not is_heal else 0.0)
+		if is_perfect and a.has_pose(20):
+			a.play(20)
+		if u.figure and is_instance_valid(u.figure) and u.figure.has_pose(21):
+			u.figure.play(21)
+	_qte_tween = bt.create_tween()
+	_qte_tween.tween_property(a, "global_position", home_w + fwd, 0.075).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_qte_tween.tween_property(a, "global_position", home_w, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+
+
+## QTE 结束前精准复位, 保证随后 AtkRunner 冲刺/位移轨迹与原版分毫不差
+func _qte_pose_end(u) -> void:
+	if _qte_tween != null and _qte_tween.is_valid():
+		_qte_tween.kill()
+	_qte_tween = null
+	if u != null and u.actor != null:
+		u.actor.global_position = bt.to_world(u.home)
 
 
 # ---------------- 输入处理 (由 BattleHud._input 转发) ----------------
@@ -292,6 +351,7 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 	for b in qte_beats:
 		qte_beat_idx = b
 		qte_t = 0.0
+		_qte_pose_start(u, is_heal, b)
 		# 多拍逐拍略加速, 敲起来更有鼓点节奏感
 		qte_target = 0.48 if qte_beats == 1 else maxf(0.36, 0.46 - b * 0.04)
 		qte_dur = qte_target + 0.22
@@ -313,11 +373,13 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 						qte_grade = "perfect"
 						perfect_cnt += 1
 						game.play_sound(553 if not is_heal else 521)
+						_qte_pose_hit(u, true, is_heal)
 						bursts.append({"pos": Vector2(400.0, 350.0), "col": JADE_BRIGHT if is_heal else GOLD_BRIGHT, "t": 0.0, "dur": 0.30, "parry": true})
 					elif diff <= 0.175 * scale:
 						qte_grade = "good"
 						good_cnt += 1
 						game.play_sound(game.SFX_UI_OK)
+						_qte_pose_hit(u, false, is_heal)
 						bursts.append({"pos": Vector2(400.0, 350.0), "col": JADE_HEAL if is_heal else GOLD, "t": 0.0, "dur": 0.24, "parry": false})
 					else:
 						qte_grade = "miss"
@@ -335,6 +397,7 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 				if qte_resolve_t >= hold:
 					break
 	qte_active = false
+	_qte_pose_end(u)
 	# 汇总多拍结果并给奖励与横幅
 	if is_heal:
 		if perfect_cnt > 0:
@@ -420,6 +483,7 @@ func run_followup_qte(u, stage: int) -> String:
 	var auto_qte: bool = game.battle_e33_auto_qte()
 	var scale := 1.30 if game.battle_e33_relaxed() else 1.0
 	var tree: SceneTree = bt.get_tree()
+	_qte_pose_start(u, false, stage - 1)
 	game.play_sound(527 if is_fin else game.SFX_UI_SELECT)
 	while qte_active:
 		await tree.process_frame
@@ -434,10 +498,12 @@ func run_followup_qte(u, stage: int) -> String:
 				if diff <= 0.088 * scale:
 					qte_grade = "perfect"
 					game.play_sound(553)
+					_qte_pose_hit(u, true, false)
 					bursts.append({"pos": Vector2(400.0, 350.0), "col": VERMILION if is_fin else GOLD_BRIGHT, "t": 0.0, "dur": 0.34, "parry": true})
 				elif diff <= 0.175 * scale:
 					qte_grade = "good"
 					game.play_sound(game.SFX_UI_OK)
+					_qte_pose_hit(u, false, false)
 					bursts.append({"pos": Vector2(400.0, 350.0), "col": GOLD, "t": 0.0, "dur": 0.24, "parry": false})
 				else:
 					qte_grade = "miss"
@@ -454,6 +520,7 @@ func run_followup_qte(u, stage: int) -> String:
 			if qte_resolve_t >= (0.14 if qte_grade != "miss" else 0.08):
 				break
 	qte_active = false
+	_qte_pose_end(u)
 	_qte_custom_glyph = ""
 	_qte_custom_tip = ""
 	_qte_custom_title = ""
@@ -510,6 +577,7 @@ func run_synergy_beat(u, title: String, glyph: String, step_idx: int, total_step
 	var auto_qte: bool = game.battle_e33_auto_qte()
 	var scale := 1.30 if game.battle_e33_relaxed() else 1.0
 	var tree: SceneTree = bt.get_tree()
+	_qte_pose_start(u, is_heal, step_idx)
 	game.play_sound(527)
 	while qte_active:
 		await tree.process_frame
@@ -524,10 +592,12 @@ func run_synergy_beat(u, title: String, glyph: String, step_idx: int, total_step
 				if diff <= 0.095 * scale:
 					qte_grade = "perfect"
 					game.play_sound(553 if not is_heal else 521)
+					_qte_pose_hit(u, true, is_heal)
 					bursts.append({"pos": Vector2(400.0, 350.0), "col": JADE_BRIGHT if is_heal else VERMILION, "t": 0.0, "dur": 0.34, "parry": true})
 				elif diff <= 0.185 * scale:
 					qte_grade = "good"
 					game.play_sound(game.SFX_UI_OK)
+					_qte_pose_hit(u, false, is_heal)
 					bursts.append({"pos": Vector2(400.0, 350.0), "col": JADE_HEAL if is_heal else GOLD, "t": 0.0, "dur": 0.24, "parry": false})
 				else:
 					qte_grade = "miss"
@@ -544,6 +614,7 @@ func run_synergy_beat(u, title: String, glyph: String, step_idx: int, total_step
 			if qte_resolve_t >= 0.16:
 				break
 	qte_active = false
+	_qte_pose_end(u)
 	_qte_custom_glyph = ""
 	_qte_custom_tip = ""
 	_qte_custom_title = ""
