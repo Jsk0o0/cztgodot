@@ -3314,47 +3314,47 @@ func _do_defend(u: BattleUnit) -> void:
 const E33_SYNERGIES := [
 	{
 		"id": 4, "name": "太一破苍穹", "banner": "太 一 破 苍 穹",
-		"sub": "三人终极合击 · 车芸 × 嬴诗 × 桓远之",
-		"members": [1, 2, 3], "scope": 1,
-		"note": "三人终极合击 · 敌全体 3 拍接力",
-		"desc": "车芸、嬴诗、桓远之依次特写接力三拍，全完美 190% 终极爆发并强力击退全体敌人",
+		"sub": "三人终极合击 · 炎狐剑雨雷霆破阵",
+		"members": [1, 2, 3], "scope": 1, "col": Color(0.95, 0.32, 0.18, 1.0),
+		"note": "三人同屏合击 · 敌全体终极齐发",
+		"desc": "三人并肩展开太极八卦结界，炎狐、剑雨、天雷同屏齐发，全完美 190% 终极重创全体敌人",
 		"steps": [
-			{"member": 1, "glyph": "破", "skill": 6020, "aoe": false},
-			{"member": 2, "glyph": "斩", "skill": 6401, "aoe": true},
-			{"member": 3, "glyph": "阵", "skill": 6721, "aoe": true},
+			{"member": 1, "glyph": "炎", "skill": 6008, "aoe": true, "delay": 0.0},
+			{"member": 2, "glyph": "剑", "skill": 6423, "aoe": true, "delay": 0.42},
+			{"member": 3, "glyph": "雷", "skill": 6711, "aoe": true, "delay": 0.95},
 		],
 	},
 	{
 		"id": 1, "name": "云狐剑影", "banner": "云 狐 剑 影",
-		"sub": "双人合击 · 车芸 × 嬴诗",
-		"members": [1, 2], "scope": 0,
-		"note": "车芸 × 嬴诗 · 破阵双连击",
-		"desc": "车芸驱动云狐突进破甲，嬴诗凌空斩落终结，全完美 175% 威力并大幅击退目标行动",
+		"sub": "双人合击 · 穿云连斩 × 迎轩辕",
+		"members": [1, 2], "scope": 0, "col": Color(0.98, 0.74, 0.28, 1.0),
+		"note": "车芸 × 嬴诗 · 双人同屏交叉绝杀",
+		"desc": "车芸云狐穿云突刺与嬴诗轩辕剑舞同屏交叉连斩，全完美 175% 威力并重创击退目标",
 		"steps": [
-			{"member": 1, "glyph": "破", "skill": 6020, "aoe": false},
-			{"member": 2, "glyph": "斩", "skill": 6421, "aoe": false},
+			{"member": 1, "glyph": "破", "skill": 6023, "aoe": false, "delay": 0.0},
+			{"member": 2, "glyph": "斩", "skill": 6425, "aoe": false, "delay": 0.38},
 		],
 	},
 	{
 		"id": 2, "name": "风雷剑阵", "banner": "风 雷 剑 阵",
-		"sub": "双人合击 · 桓远之 × 嬴诗",
-		"members": [3, 2], "scope": 1,
-		"note": "桓远之 × 嬴诗 · 全体剑阵轰炸",
-		"desc": "桓远之施法降下五行法阵，嬴诗踏阵穿刺引爆全体，全完美 165% 全体重创",
+		"sub": "双人合击 · 雷铓电锷 × 寂世剑波",
+		"members": [3, 2], "scope": 1, "col": Color(0.45, 0.80, 1.0, 1.0),
+		"note": "桓远之 × 嬴诗 · 天雷剑阵全体轰炸",
+		"desc": "桓远之引动漫天雷刃，嬴诗踏阵挥出寂世剑波同屏引爆全体，全完美 165% 全体重创",
 		"steps": [
-			{"member": 3, "glyph": "阵", "skill": 6704, "aoe": true},
-			{"member": 2, "glyph": "斩", "skill": 6401, "aoe": true},
+			{"member": 3, "glyph": "雷", "skill": 6711, "aoe": true, "delay": 0.0},
+			{"member": 2, "glyph": "斩", "skill": 6413, "aoe": true, "delay": 0.42},
 		],
 	},
 	{
 		"id": 3, "name": "机关奇门", "banner": "机 关 奇 门",
-		"sub": "双人合击 · 车芸 × 桓远之",
-		"members": [1, 3], "scope": 0,
-		"note": "车芸 × 桓远之 · 攻守一体",
-		"desc": "车芸机关重击破敌，桓远之吹箫回春，重创敌人同时为全队恢复大量生命灵体",
+		"sub": "双人合击 · 千羽飞刃 × 青莲回春",
+		"members": [1, 3], "scope": 1, "col": Color(0.36, 0.88, 0.60, 1.0),
+		"note": "车芸 × 桓远之 · 攻守一体同屏齐发",
+		"desc": "车芸千羽机关满屏破敌，桓远之同步吹箫绽放青莲为全队大幅恢复生命、灵力与体力",
 		"steps": [
-			{"member": 1, "glyph": "破", "skill": 6020, "aoe": false},
-			{"member": 3, "glyph": "济", "skill": 6714, "aoe": true, "heal": true},
+			{"member": 1, "glyph": "刃", "skill": 6022, "aoe": true, "delay": 0.0},
+			{"member": 3, "glyph": "济", "skill": 6716, "aoe": true, "heal": true, "delay": 0.35},
 		],
 	},
 ]
@@ -3406,21 +3406,6 @@ func _pick_synergy(u: BattleUnit) -> bool:
 	return true
 
 
-func _e33_cutin_cam(m: int) -> void:
-	if not E33_TURN_CAM.has(m):
-		return
-	var ec: Array = E33_TURN_CAM[m]
-	cam.follow = null
-	for ch in 3:
-		cam.set_mode(ch, 3)
-		cam.set_speed(ch, 4)
-	cam.set_target(ec[0])
-	cam.set_angles(ec[1].x, ec[1].y, ec[1].z)
-	cam.set_distance(float(ec[2]) * 0.94)
-	cam.zoom_kt = float(ec[3]) + 0.5
-	cam.roll_target = float(ec[4]) - 0.8
-
-
 func _e33_qte_cam(u: BattleUnit) -> void:
 	if not Game.battle_e33() or u == null:
 		return
@@ -3432,7 +3417,6 @@ func _e33_qte_cam(u: BattleUnit) -> void:
 	for ch in 3:
 		cam.set_mode(ch, 3)
 		cam.set_speed(ch, 4)
-	# QTE 动作蓄势特写机位: 比主菜单稍拉宽 1.35× 让云狐/人物动作与蓄力前扑尽收眼底, 荷兰角更具张力
 	cam.set_target(ec[0] + Vector3(0.0, -8.0, 20.0))
 	cam.set_angles(ec[1].x + 2.5, ec[1].y + (-8.0 if ec[1].y > 180.0 else 8.0), 0.0)
 	cam.set_distance(float(ec[2]) * 1.42)
@@ -3526,12 +3510,139 @@ func _e33_action_cam() -> void:
 	for ch in 3:
 		cam.set_mode(ch, 3)
 		cam.set_speed(ch, 5)
-	# 动态战场中近景跟拍 (比原版 1600 远景更贴身有冲击力)
 	cam.set_target(Vector3(10.0, 52.0, -180.0))
 	cam.set_angles(13.0, 353.0, 0.0)
 	cam.set_distance(1260.0)
 	cam.zoom_kt = 10.6
 	cam.roll_target = -2.0
+
+
+## 合体技正面并肩集结阵型 (保持战场真实地面高度 su.home.y, 全员面朝正前 180°, 同屏并肩蓄势绝无穿地或背影)
+func _e33_synergy_assemble(members: Array) -> void:
+	var n := members.size()
+	var slots: Array = [Vector3(-125.0, 0.0, -345.0), Vector3(0.0, 0.0, -305.0), Vector3(125.0, 0.0, -345.0)] if n >= 3 \
+		else [Vector3(-88.0, 0.0, -325.0), Vector3(88.0, 0.0, -325.0)]
+	for i in mini(n, slots.size()):
+		var su := _party_by_member(int(members[i]))
+		if su == null or su.actor == null:
+			continue
+		var s: Vector3 = slots[i]
+		var p := Vector3(s.x, su.home.y, s.z)
+		su.actor.set_game_pos(p, false)
+		su.actor.set_facing(180.0)
+		if su.actor.has_pose(READY_POSE):
+			su.actor.play(READY_POSE)
+		if su.figure and is_instance_valid(su.figure):
+			su.figure.set_game_pos(Vector3(p.x - 28.0, FIGURE_POS.y, p.z - 72.0), false)
+			su.figure.set_facing(180.0)
+			if su.figure.has_pose(READY_POSE):
+				su.figure.play(READY_POSE)
+
+
+func _e33_synergy_restore_pos(members: Array) -> void:
+	for mid in members:
+		var su := _party_by_member(int(mid))
+		if su == null or su.actor == null:
+			continue
+		su.actor.set_game_pos(su.home, false)
+		su.actor.set_facing(180.0)
+		if su.actor.has_pose(idle_pose()):
+			su.actor.play(idle_pose())
+		if su.figure and is_instance_valid(su.figure):
+			su.figure.set_game_pos(FIGURE_POS, false)
+			su.figure.set_facing(180.0)
+			if su.figure.has_pose(idle_pose()):
+				su.figure.play(idle_pose())
+
+
+## 正面低机位群像环绕镜头: b 在 160°~198° 之间, 始终从正前方拍到全体主角正脸与兵器!
+func _e33_synergy_group_cam(step_idx: int, total: int, instant := false) -> void:
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 1 if instant else 3)
+		if not instant:
+			cam.set_speed(ch, 4)
+	var base_y := FIGURE_POS.y
+	var focus_x := 0.0
+	var yaw := 180.0
+	var dist := 565.0
+	if total >= 3:
+		match step_idx:
+			0:
+				focus_x = -65.0; yaw = 196.0; dist = 565.0   # 车芸+云狐领衔, 嬴诗/桓远之同框在侧
+			1:
+				focus_x = 0.0; yaw = 179.0; dist = 515.0     # 嬴诗正中持剑正面特写, 队友左右护持
+			_:
+				focus_x = 65.0; yaw = 163.0; dist = 490.0    # 桓远之吹箫起阵, 镜头进一步推近
+	else:
+		focus_x = -40.0 if step_idx == 0 else 40.0
+		yaw = 192.0 if step_idx == 0 else 168.0
+		dist = 520.0 if step_idx == 0 else 480.0
+	cam.set_target(Vector3(focus_x, base_y + 92.0, -328.0))
+	cam.set_angles(5.0, yaw, 0.0)
+	cam.set_distance(dist)
+	cam.zoom_kt = 11.4 + float(step_idx) * 0.35
+	cam.roll_target = -3.2 if step_idx % 2 == 0 else 2.8
+
+
+## 同屏齐发爆发机位: 俯仰宏阔战场镜头, 完整展现双人/三人同屏交叉突袭与漫天雷剑雨!
+func _e33_synergy_barrage_cam() -> void:
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 3)
+		cam.set_speed(ch, 5)
+	cam.set_target(Vector3(10.0, 82.0, -20.0))
+	cam.set_angles(17.5, 344.0, 0.0)
+	cam.set_distance(1260.0)
+	cam.zoom_kt = 10.6
+	cam.roll_target = -2.4
+
+
+## 剥离单招脚本内的 cam 指令 (并用 nop 占位保持跳转下标), 让多人招式可以真正同屏齐发不抢镜头!
+static func _e33_strip_cam_steps(steps: Array) -> Array:
+	var out: Array = []
+	for st in steps:
+		if st is Dictionary and str(st.get("t", "")) == "cam":
+			out.append({"t": "nop"})
+		else:
+			out.append(st)
+	return out
+
+
+func _e33_run_synergy_member(su: BattleUnit, step_ts: Array, rec: Dictionary, crit: bool, done_ref: Array) -> void:
+	var atk_id := int(rec.get("atk_id", 0))
+	var a: Dictionary = db.atk.get(str(atk_id), {})
+	var steps: Array = _e33_strip_cam_steps(a.get("steps", []))
+	var ghost_argb := [210, 255, 125, 65] if int(su.member) == 2 else ([200, 120, 210, 255] if int(su.member) == 3 else [210, 255, 200, 85])
+	var trail_rgb := [255, 110, 60] if int(su.member) == 2 else ([110, 200, 255] if int(su.member) == 3 else [255, 210, 80])
+	var wrapped: Array = [
+		{"t": "afterimage", "on": true, "args": [2, 8], "argb": ghost_argb},
+		{"t": "trail", "on": true, "alpha": 175, "rgb": trail_rgb, "len": 11},
+	]
+	for st0 in steps:
+		if st0 is Dictionary and st0.has("to") and st0.to is int:
+			var sd: Dictionary = st0.duplicate()
+			sd["to"] = int(sd["to"]) + 2
+			wrapped.append(sd)
+		else:
+			wrapped.append(st0)
+	wrapped.append({"t": "afterimage", "on": false, "args": [2, 8], "argb": ghost_argb})
+	wrapped.append({"t": "trail", "on": false, "alpha": 0, "rgb": [0, 0, 0], "len": 8})
+	var run := AtkRunner.new()
+	run.bt = self
+	run.caster = su
+	run.targets = step_ts
+	run.settle = true
+	run.act = rec
+	run.crit = crit
+	run.steps = wrapped
+	add_child(run)
+	face(su, 1)
+	await run.run()
+	run.queue_free()
+	if not su.dead:
+		rest_face(su)
+	done_ref[0] = int(done_ref[0]) - 1
 
 
 func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
@@ -3542,19 +3653,51 @@ func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 	er.consume_synergy()
 	_end_turn_cam()
 	hud_panel = false
+	var syn_col: Color = syn.get("col", er.VERMILION)
 	er.set_letterbox(true)
+	er.set_domain(true, syn_col, 0)
+	# 阶段 1: 全员正面并肩集结 + 群像正面推镜 + 多主角并列立绘 Cut-In
+	_e33_synergy_assemble(syn.members)
+	_e33_synergy_group_cam(0, (syn.members as Array).size(), true)
 	Game.play_sound(527)
-	er.trigger_speedlines(er.VERMILION, 0.90, 1.45)
-	er.trigger_flash(Color(1.0, 0.42, 0.20, 0.26), 0.22)
-	er.spawn_slash(Vector2(400.0, 250.0), -0.26, 720.0, er.VERMILION, 0.44, 22.0)
-	er.spawn_slash(Vector2(400.0, 250.0), 0.30, 660.0, er.GOLD_BRIGHT, 0.40, 16.0)
-	er.spawn_sparks(Vector2(400.0, 250.0), er.GOLD_BRIGHT, 46, 660.0)
-	er.spawn_cutin(syn.members, str(syn.banner), str(syn.sub), er.VERMILION, 1.35)
-	await get_tree().create_timer(0.55).timeout
+	er.trigger_speedlines(syn_col, 0.85, 1.40)
+	er.trigger_flash(Color(syn_col.r, syn_col.g, syn_col.b, 0.24), 0.20)
+	er.spawn_slash(Vector2(400.0, 250.0), -0.24, 720.0, syn_col, 0.42, 22.0)
+	er.spawn_slash(Vector2(400.0, 250.0), 0.28, 660.0, er.GOLD_BRIGHT, 0.38, 16.0)
+	er.spawn_sparks(Vector2(400.0, 250.0), er.GOLD_BRIGHT, 44, 640.0)
+	er.spawn_cutin(syn.members, str(syn.banner), str(syn.sub), syn_col, 1.15)
+	await get_tree().create_timer(0.50).timeout
+	# 阶段 2: 一气呵成的全员正面连拍蓄势 QTE (镜头在正面群像间平滑扫镜, 逐层点亮三层太极八卦法阵!)
+	er._in_melee_combo = true
 	var steps: Array = syn.steps
 	var perf_cnt := 0
-	var good_cnt := 0
+	var grades: Array = []
+	for si in steps.size():
+		var st: Dictionary = steps[si]
+		var su := _party_by_member(int(st.member))
+		if su == null:
+			grades.append("good")
+			continue
+		_e33_synergy_group_cam(si, steps.size(), false)
+		await get_tree().create_timer(0.14).timeout
+		var gr: String = await er.run_synergy_beat(su, str(syn.name), str(st.glyph), si, steps.size(), bool(st.get("heal", false)))
+		grades.append(gr)
+		if gr == "perfect":
+			perf_cnt += 1
+		er.set_domain_stage(si + 1)
+	er._in_melee_combo = false
+	# 阶段 3: 全员同屏齐发合体爆发 (炎狐 + 剑雨 + 天雷重叠倾泻, 彻底告别轮流单打的割裂感!)
+	var all_perf := perf_cnt == steps.size()
+	var total_mult := (1.90 if steps.size() >= 3 else (1.75 if int(syn.scope) == 0 else 1.65)) if all_perf else (1.25 + float(perf_cnt) * 0.18)
+	_e33_synergy_barrage_cam()
+	_message(str(syn.name))
+	er.begin_synergy(total_mult)
+	er.trigger_speedlines(syn_col, 0.95, 1.45)
+	er.spawn_slash(Vector2(400.0, 290.0), -0.35, 760.0, er.GOLD_BRIGHT, 0.45, 22.0)
+	er.spawn_sparks(Vector2(400.0, 290.0), syn_col, 48, 680.0)
 	var cur_target: BattleUnit = ts[0] if ts.size() > 0 else null
+	var running := [0]
+	var prev_delay := 0.0
 	for si in steps.size():
 		if result != "":
 			break
@@ -3562,6 +3705,10 @@ func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 		var su := _party_by_member(int(st.member))
 		if su == null:
 			continue
+		var d_wait := maxf(0.0, float(st.get("delay", 0.35 * si)) - prev_delay)
+		prev_delay = float(st.get("delay", 0.35 * si))
+		if d_wait > 0.0:
+			await get_tree().create_timer(d_wait).timeout
 		var is_heal := bool(st.get("heal", false))
 		var step_ts: Array = []
 		if is_heal:
@@ -3578,56 +3725,47 @@ func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 				if cur_target == null or cur_target.dead or cur_target.absent:
 					cur_target = foes[0]
 				step_ts = [cur_target]
-		# 切换该段主角的 3/4 电影特写镜头 + 接力 QTE
-		_e33_cutin_cam(int(st.member))
-		if su.actor and su.actor.has_pose(READY_POSE):
-			su.actor.play(READY_POSE)
-		if su.figure and is_instance_valid(su.figure) and su.figure.has_pose(READY_POSE):
-			su.figure.play(READY_POSE)
-		await get_tree().create_timer(0.24).timeout
-		var gr: String = await er.run_synergy_beat(su, str(syn.name), str(st.glyph), si, steps.size(), is_heal)
-		if gr == "perfect":
-			perf_cnt += 1
-		elif gr == "good":
-			good_cnt += 1
-		var base_m := 1.18 if steps.size() >= 3 else 1.25
-		var mult := base_m + (0.24 if gr == "perfect" else (0.10 if gr == "good" else 0.0))
-		if si == steps.size() - 1 and perf_cnt == steps.size():
-			mult = 1.90 if steps.size() >= 3 else (1.75 if int(syn.scope) == 0 else 1.65)
-		er.begin_synergy(mult)
 		var rec := obj(int(st.get("skill", 0)))
+		var gr_s: String = str(grades[si]) if si < grades.size() else "good"
 		if rec.is_empty() or int(rec.get("atk_id", 0)) == 0:
-			await _do_attack(su, step_ts, gr == "perfect", true)
-		else:
-			_message("%s · %s" % [str(syn.name), str(rec.get("name", ""))])
-			await _run_atk(su, step_ts, rec, int(rec.get("atk_id", 0)), gr == "perfect")
+			continue
+		running[0] = int(running[0]) + 1
+		_e33_run_synergy_member(su, step_ts, rec, gr_s == "perfect", running)
+		er.spawn_slash(Vector2(400.0, 280.0), -0.45 + float(si) * 0.65, 580.0, syn_col if si % 2 == 0 else er.GOLD_BRIGHT, 0.38, 18.0)
+		er.zoom_punch(1.4, -2.2 if si % 2 == 0 else 2.2)
 		if is_heal:
-			# 攻守一体合击的回春段: 额外为全队回复 HP/MP/SP
-			var hscale := 1.25 if gr == "perfect" else 1.0
+			var hscale := 1.25 if gr_s == "perfect" else 1.0
 			for ally in alive(true):
-				var hp_add := maxi(80, int(roundf(float(ally.hp_max) * 0.30 * hscale)))
-				var mp_add := maxi(15, int(roundf(float(ally.mp_max) * 0.20 * hscale)))
-				var sp_add := maxi(15, int(roundf(float(ally.sp_max) * 0.20 * hscale)))
+				var hp_add := maxi(100, int(roundf(float(ally.hp_max) * 0.35 * hscale)))
+				var mp_add := maxi(20, int(roundf(float(ally.mp_max) * 0.25 * hscale)))
+				var sp_add := maxi(20, int(roundf(float(ally.sp_max) * 0.25 * hscale)))
 				ally.hp = mini(ally.hp_max, ally.hp + hp_add)
 				ally.mp = mini(ally.mp_max, ally.mp + mp_add)
 				ally.sp = mini(ally.sp_max, ally.sp + sp_add)
 				hud.pop(ally, "heal", hp_add)
 				hud.pop(ally, "mp", mp_add)
-		er.end_synergy()
-		await get_tree().create_timer(0.16).timeout
-	if perf_cnt == steps.size() and result == "":
-		er.hitstop(0.08, true)
-		Game.play_sound(553)
+	# 等待全员同屏连携演出全部落地收招
+	var wait_f := 0
+	while int(running[0]) > 0 and wait_f < 420:
+		await get_tree().process_frame
+		wait_f += 1
+	er.end_synergy()
+	# 阶段 4: 终结慢动作震撼爆发 + 全员并列立绘收尾 + 归位
+	if all_perf and result == "":
+		er.hitstop(0.095, true)
+		Game.play_sound(553, 1.15)
 		for fe in alive(false):
-			fe.knock = int(fe.knock) + (400 if steps.size() >= 3 else 340)
+			fe.knock = int(fe.knock) + (420 if steps.size() >= 3 else 350)
 		var pct := 190 if steps.size() >= 3 else (175 if int(syn.scope) == 0 else 165)
-		er.trigger_speedlines(er.GOLD_BRIGHT, 0.85, 1.40)
+		er.trigger_speedlines(er.GOLD_BRIGHT, 0.85, 1.45)
 		er.trigger_flash(Color(1.0, 0.90, 0.55, 0.28), 0.22)
-		er.spawn_slash(Vector2(400.0, 270.0), -0.30, 740.0, er.GOLD_BRIGHT, 0.46, 22.0)
-		er.spawn_slash(Vector2(400.0, 270.0), 0.34, 680.0, er.VERMILION, 0.42, 16.0)
-		er.spawn_sparks(Vector2(400.0, 270.0), er.GOLD_BRIGHT, 50, 680.0)
-		er.spawn_cutin(syn.members, "%s · 极" % str(syn.banner), "合击全完美 · 威力 %d%% · 敌方行动重创击退" % pct, er.GOLD_BRIGHT, 1.15)
+		er.spawn_slash(Vector2(400.0, 270.0), -0.30, 760.0, er.GOLD_BRIGHT, 0.46, 22.0)
+		er.spawn_slash(Vector2(400.0, 270.0), 0.34, 700.0, syn_col, 0.42, 16.0)
+		er.spawn_sparks(Vector2(400.0, 270.0), er.GOLD_BRIGHT, 54, 700.0)
+		er.spawn_cutin(syn.members, "%s · 极" % str(syn.banner), "全员合击完美 · 威力 %d%% · 敌方重创击退" % pct, er.GOLD_BRIGHT, 1.15)
 		await get_tree().create_timer(0.60).timeout
+	_e33_synergy_restore_pos(syn.members)
+	er.set_domain(false)
 	er.set_letterbox(false)
 	_default_cam_smooth()
 	hud_panel = true
@@ -3832,7 +3970,7 @@ func apply_settle(att: BattleUnit, t: BattleUnit, rec: Dictionary, hit_result: i
 		r.hp = maxi(1, int(r.hp) + Formula.amount(int(rec._scale), int(r.hp)))   # dmg × (1 + p0%)
 	if e33_react != null and Game.battle_e33() and att.party:
 		if int(r.hp) > 0 and not t.party:
-			var mult := e33_react.consume_attack_mult(att)
+			var mult := e33_react.consume_attack_mult(att) * e33_react.synergy_power_scale(att)
 			if e33_react.is_broken(t):
 				mult *= 1.5
 			if not is_equal_approx(mult, 1.0):

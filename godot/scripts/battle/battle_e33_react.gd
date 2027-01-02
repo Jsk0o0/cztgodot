@@ -117,6 +117,10 @@ var _speed_dur := 0.0
 var _speed_amp := 1.0
 var _letterbox_on := false
 var _letterbox := 0.0          # 0..1 电影宽银幕黑边展开比例
+var _domain_on := false
+var _domain := 0.0             # 0..1 合体技水墨玄暗结界 + 太极八卦大法阵展开比例
+var _domain_col := GOLD_BRIGHT
+var _domain_stage := 0         # 0..3 合击蓄势层数 (每敲中一拍点亮一层法阵!)
 var _fx_time := 0.0
 var _hitstop_left := 0.0       # 顿帧剩余真实时间 (秒)
 var _prev_ts := 1.0
@@ -311,9 +315,10 @@ func tick(delta: float) -> void:
 			bt.cam.shake(false)
 	if _action_cd > 0.0:
 		_action_cd = maxf(0.0, _action_cd - real_dt)
-	# 电影宽银幕黑边平滑进出
+	# 电影宽银幕黑边 & 合体技水墨八卦结界平滑进出
 	var lb_target := 1.0 if (_letterbox_on or not cutins.is_empty()) else 0.0
 	_letterbox = move_toward(_letterbox, lb_target, real_dt * 4.8)
+	_domain = move_toward(_domain, 1.0 if _domain_on else 0.0, real_dt * 3.8)
 	if _flash_dur > 0.0:
 		_flash_t += real_dt
 		if _flash_t >= _flash_dur:
@@ -357,6 +362,32 @@ func tick(delta: float) -> void:
 
 func set_letterbox(on: bool) -> void:
 	_letterbox_on = on
+
+
+func set_domain(on: bool, col := GOLD_BRIGHT, stage := 0) -> void:
+	_domain_on = on
+	_domain_col = col
+	if not on:
+		_domain_stage = 0
+	else:
+		_domain_stage = maxi(_domain_stage, stage)
+
+
+func set_domain_stage(stage: int) -> void:
+	_domain_stage = clampi(stage, 0, 3)
+
+
+## 合体技全队综合战力补正: 避免等级偏低的主角在合击里打出刮痧数字
+func synergy_power_scale(att) -> float:
+	if not _in_synergy or att == null or bt == null:
+		return 1.0
+	var my_p := maxf(float(att.stat("atk")), float(att.stat("matk")))
+	var best_p := my_p
+	for u in controllable_party():
+		best_p = maxf(best_p, maxf(float(u.stat("atk")), float(u.stat("matk"))))
+	if my_p <= 1.0 or best_p <= my_p:
+		return 1.0
+	return clampf(lerpf(1.0, best_p / my_p, 0.85), 1.0, 4.5)
 
 
 func trigger_flash(col: Color, dur := 0.20) -> void:
@@ -425,6 +456,9 @@ func cleanup() -> void:
 	_qte_tween = null
 	_letterbox_on = false
 	_letterbox = 0.0
+	_domain_on = false
+	_domain = 0.0
+	_domain_stage = 0
 	_flash_dur = 0.0
 	_speed_dur = 0.0
 	_hurt_dur = 0.0
@@ -1313,6 +1347,7 @@ func _str(c: Control, s: String, pos: Vector2, size: int, col: Color, center := 
 
 
 func draw(c: Control) -> void:
+	_draw_domain(c)
 	_draw_letterbox(c)
 	_draw_speedlines(c)
 	_draw_warnings(c)
@@ -1328,6 +1363,59 @@ func draw(c: Control) -> void:
 	_draw_guide_card(c)
 	_draw_hurt_vignette(c)
 	_draw_flash(c)
+
+
+## 合体技专属「水墨玄暗结界 + 三层旋转古铜太极八卦大法阵」
+func _draw_domain(c: Control) -> void:
+	if _domain <= 0.01:
+		return
+	var rx := float(game.ui_dx())
+	var x0 := -rx - 20.0
+	var vw := 840.0 + rx * 2.0
+	# 四周压暗水墨暗场 (中间透亮凸显角色与 3D 华丽光效!)
+	c.draw_rect(Rect2(x0, 0.0, vw, 600.0), Color(0.025, 0.016, 0.014, 0.28 * _domain))
+	for i in 5:
+		var band := 24.0
+		var ba := 0.26 * _domain * (1.0 - float(i) / 5.0)
+		var vc := Color(0.02, 0.012, 0.010, ba)
+		c.draw_rect(Rect2(x0, i * band, vw, band), vc)
+		c.draw_rect(Rect2(x0, 600.0 - (i + 1) * band, vw, band), vc)
+		c.draw_rect(Rect2(x0 + i * band, 0.0, band, 600.0), vc)
+		c.draw_rect(Rect2(x0 + vw - (i + 1) * band, 0.0, band, 600.0), vc)
+	# 画面中央后景缓慢旋转的三层古铜八卦星阵 (随 QTE 敲中逐层点亮!)
+	var ctr := Vector2(400.0, 292.0)
+	var col := _domain_col
+	var base_a := 0.30 * _domain + float(_domain_stage) * 0.10 * _domain
+	var r1 := 148.0 * (0.75 + 0.25 * _domain)
+	var r2 := 204.0 * (0.75 + 0.25 * _domain)
+	var spin := _fx_time * (0.55 + float(_domain_stage) * 0.22)
+	# 第一层: 内环古铜八芒星阵
+	c.draw_arc(ctr, r1, 0.0, TAU, 48, Color(GOLD.r, GOLD.g, GOLD.b, base_a), 1.8, true)
+	_rot_diamond(c, ctr, r1, spin, Color(0, 0, 0, 0), Color(GOLD_BRIGHT.r, GOLD_BRIGHT.g, GOLD_BRIGHT.b, base_a * 0.85), 1.5)
+	_rot_diamond(c, ctr, r1, spin + PI * 0.25, Color(0, 0, 0, 0), Color(col.r, col.g, col.b, base_a * 0.75), 1.5)
+	# 第二层: 八卦乾坤卦象刻度 (每 45° 一组三爻短横线)
+	for g in 8:
+		var ang := -spin * 0.65 + g * PI * 0.25
+		var dir := Vector2(cos(ang), sin(ang))
+		var tanv := Vector2(-dir.y, dir.x)
+		var lit := _domain_stage >= 1
+		var gc := Color(GOLD_BRIGHT.r, GOLD_BRIGHT.g, GOLD_BRIGHT.b, base_a * (1.25 if lit else 0.75))
+		for bar in 3:
+			var rr := r1 + 14.0 + float(bar) * 8.0
+			var mid := ctr + dir * rr
+			if ((g + bar) % 2) == 0:
+				c.draw_line(mid - tanv * 14.0, mid + tanv * 14.0, gc, 2.0, true)
+			else:
+				c.draw_line(mid - tanv * 14.0, mid - tanv * 3.5, gc, 2.0, true)
+				c.draw_line(mid + tanv * 3.5, mid + tanv * 14.0, gc, 2.0, true)
+	# 第三层: 外环流光金圈 + 蓄满炽焰外星
+	if _domain_stage >= 2:
+		var a2 := clampf(base_a * 1.15, 0.0, 0.72)
+		c.draw_arc(ctr, r2, 0.0, TAU, 56, Color(col.r, col.g, col.b, a2), 2.2, true)
+		_rot_diamond(c, ctr, r2, -spin * 0.8, Color(0, 0, 0, 0), Color(GOLD_BRIGHT.r, GOLD_BRIGHT.g, GOLD_BRIGHT.b, a2 * 0.8), 1.8)
+	if _domain_stage >= 3:
+		var pulse := 0.70 + 0.30 * absf(sin(_fx_time * 8.0))
+		c.draw_arc(ctr, r2 + 12.0, 0.0, TAU, 56, Color(1.0, 0.88, 0.48, 0.42 * _domain * pulse), 2.8, true)
 
 
 ## 吃伤时的暗红水墨四边反差闪光 (中间完全透亮, 仅四边暗红震慑)
