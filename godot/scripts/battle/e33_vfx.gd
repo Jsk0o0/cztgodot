@@ -838,3 +838,417 @@ static func spawn_sparks_3d(parent: Node, pos: Vector3, col := Color(1.0, 0.86, 
 
 	parent.add_child(node)
 	return node
+
+
+## 7. 黑底视频加法混合特效层 (去黑底 + 四边软羽化 + BLEND_MODE_ADD, 严格夹在 3D 战场 layer=1 与 HUD layer=7 之间)
+const SHADER_ADDITIVE_VIDEO := """
+shader_type canvas_item;
+render_mode blend_add;
+
+uniform float black_cut = 0.09;
+uniform float soft_band = 0.16;
+uniform float boost = 1.38;
+uniform float alpha_mul = 1.0;
+uniform vec4 tint_col : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+
+void fragment() {
+	vec3 c = texture(TEXTURE, UV).rgb;
+	float luma = max(c.r, max(c.g, c.b));
+	float key = smoothstep(black_cut, black_cut + soft_band, luma);
+	// 四边软羽化, 彻底消除视频矩形边框
+	float edge_x = smoothstep(0.0, 0.09, UV.x) * smoothstep(1.0, 0.91, UV.x);
+	float edge_y = smoothstep(0.0, 0.09, UV.y) * smoothstep(1.0, 0.91, UV.y);
+	float mask = key * edge_x * edge_y * alpha_mul;
+	COLOR = vec4(c * tint_col.rgb * boost * mask, 1.0);
+}
+"""
+
+static var _sh_add_vid: Shader
+
+
+class AdditiveVideoVfx extends CanvasLayer:
+	var vp: VideoStreamPlayer
+	var mat: ShaderMaterial
+	var t := 0.0
+	var dur_est := 3.04
+	var fading_out := false
+	var fade_t := 0.0
+	var fade_dur := 0.28
+
+	func start_fade_out(dur := 0.28) -> void:
+		if fading_out:
+			return
+		fading_out = true
+		fade_t = 0.0
+		fade_dur = maxf(0.05, dur)
+
+	func is_active() -> bool:
+		return vp != null and is_instance_valid(vp) and vp.is_playing()
+
+	func _process(delta: float) -> void:
+		t += delta
+		var a := clampf(t / 0.18, 0.0, 1.0)
+		if fading_out:
+			fade_t += delta
+			a *= 1.0 - clampf(fade_t / fade_dur, 0.0, 1.0)
+			if fade_t >= fade_dur:
+				queue_free()
+				return
+		elif vp != null and is_instance_valid(vp):
+			var pos := float(vp.stream_position)
+			if pos >= dur_est - 0.30:
+				a *= 1.0 - clampf((pos - (dur_est - 0.30)) / 0.30, 0.0, 1.0)
+			if not vp.is_playing() and t > 0.25:
+				queue_free()
+				return
+		if mat:
+			mat.set_shader_parameter("alpha_mul", a)
+
+
+static func spawn_video_vfx(bt: Node, ogv_path: String, layer_idx := 4, black_cut := 0.09, boost := 1.38) -> AdditiveVideoVfx:
+	if ogv_path == "" or not FileAccess.file_exists(ogv_path):
+		return null
+	if _sh_add_vid == null:
+		_sh_add_vid = Shader.new()
+		_sh_add_vid.code = SHADER_ADDITIVE_VIDEO
+	var host := AdditiveVideoVfx.new()
+	host.layer = layer_idx
+	var st := VideoStreamTheora.new()
+	st.file = ogv_path
+	var vp := VideoStreamPlayer.new()
+	vp.stream = st
+	vp.expand = true
+	vp.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sm := ShaderMaterial.new()
+	sm.shader = _sh_add_vid
+	sm.set_shader_parameter("black_cut", black_cut)
+	sm.set_shader_parameter("soft_band", 0.16)
+	sm.set_shader_parameter("boost", boost)
+	sm.set_shader_parameter("alpha_mul", 0.0)
+	vp.material = sm
+	host.add_child(vp)
+	host.vp = vp
+	host.mat = sm
+	bt.add_child(host)
+	vp.play()
+	Game.fit_video(vp, ogv_path)
+	return host
+
+
+## 8. 墨家青铜齿轮星仪阵 (24齿外轮 + 12齿反旋内星环 + 墨矩刻度 + 苍碧玉核, 可平铺地面或竖直悬于身后!)
+const SHADER_MECH_GEAR := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 col_bronze : source_color = vec4(0.96, 0.76, 0.30, 1.0);
+uniform vec4 col_jade : source_color = vec4(0.24, 0.96, 0.78, 1.0);
+uniform float time_val = 0.0;
+uniform float charge = 0.0;
+uniform float alpha_mul = 1.0;
+
+float ring_l(float r, float tgt, float w) {
+	return smoothstep(w, w * 0.16, abs(r - tgt));
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	if (r > 1.0) { discard; }
+	float ang = atan(p.y, p.x);
+
+	float spd = 0.55 + charge * 0.45;
+	float a1 = ang + time_val * spd;
+	float a2 = ang - time_val * (spd * 1.55);
+	float a3 = ang + time_val * (spd * 2.2);
+
+	float bronze = 0.0;
+	float jade = 0.0;
+
+	// 外 24 齿古铜大齿轮
+	float tooth_out = smoothstep(0.18, 0.30, sin(a1 * 24.0)) * 0.055;
+	float r_out = 0.87 + tooth_out;
+	bronze += smoothstep(0.025, 0.004, abs(r - r_out)) * 1.35;
+	bronze += smoothstep(0.84, 0.85, r) * (1.0 - smoothstep(0.86, 0.88 + tooth_out, r)) * 0.42;
+	bronze += ring_l(r, 0.78, 0.015) * 1.1;
+
+	// 墨家鲁班刻度 (48 格)
+	float ticks = smoothstep(0.08, 0.0, abs(fract(a1 * 7.6394) - 0.5) - 0.04);
+	bronze += ticks * smoothstep(0.72, 0.735, r) * (1.0 - smoothstep(0.765, 0.78, r)) * 0.85;
+
+	// 6 根辐射铜轮辐
+	float spokes = pow(abs(cos(a1 * 3.0)), 36.0) * smoothstep(0.32, 0.36, r) * (1.0 - smoothstep(0.74, 0.78, r));
+	bronze += spokes * 0.95;
+
+	// 中圈 12 齿反旋苍碧星仪轮
+	float tooth_in = smoothstep(0.12, 0.28, sin(a2 * 12.0)) * 0.045;
+	float r_in = 0.56 + tooth_in;
+	jade += smoothstep(0.024, 0.004, abs(r - r_in)) * 1.45;
+	jade += ring_l(r, 0.46, 0.016) * 1.15;
+
+	// 内圈双交叉旋转墨家三角 (六芒机关锁)
+	vec2 p1 = mat2(vec2(cos(a3 - ang), -sin(a3 - ang)), vec2(sin(a3 - ang), cos(a3 - ang))) * p;
+	float b1 = max(abs(p1.x), abs(p1.y));
+	float rt = a3 - ang + 0.78539816;
+	vec2 p2 = mat2(vec2(cos(rt), -sin(rt)), vec2(sin(rt), cos(rt))) * p;
+	float b2 = max(abs(p2.x), abs(p2.y));
+	jade += ring_l(b1, 0.28, 0.015) * (0.95 + charge * 0.18);
+	bronze += ring_l(b2, 0.28, 0.015) * (0.90 + charge * 0.18);
+
+	// 中心苍碧能源核
+	float pulse = 0.85 + 0.15 * sin(time_val * (6.0 + charge * 2.5));
+	float core = exp(-r * r * 20.0) * (0.75 + charge * 0.30) * pulse;
+	jade += core * 1.35;
+
+	float edge_fade = 1.0 - smoothstep(0.95, 1.0, r);
+	vec3 col = col_bronze.rgb * bronze + col_jade.rgb * jade;
+	float mag = (bronze + jade) * edge_fade * (1.05 + charge * 0.18);
+	ALBEDO = col * (1.28 + charge * 0.22) * edge_fade;
+	ALPHA = clamp(mag * alpha_mul, 0.0, 1.0);
+}
+"""
+
+static var _sh_gear: Shader
+
+
+class MechGearArray extends Node3D:
+	var mat: ShaderMaterial
+	var t := 0.0
+	var charge_target := 0.0
+	var charge_cur := 0.0
+	var fading := false
+	var fade_t := 0.0
+	var fade_dur := 0.42
+
+	func set_charge(level: float) -> void:
+		charge_target = clampf(level, 0.0, 3.0)
+
+	func fade_out(dur := 0.42) -> void:
+		if fading:
+			return
+		fading = true
+		fade_t = 0.0
+		fade_dur = maxf(0.05, dur)
+
+	func _process(delta: float) -> void:
+		t += delta
+		charge_cur = lerpf(charge_cur, charge_target, minf(1.0, delta * 7.0))
+		var intro := clampf(t / 0.28, 0.0, 1.0)
+		var sc := lerpf(0.28, 1.0, 1.0 - pow(1.0 - intro, 3.0))
+		scale = Vector3.ONE * sc
+		if mat:
+			mat.set_shader_parameter("time_val", t)
+			mat.set_shader_parameter("charge", charge_cur)
+			if fading:
+				fade_t += delta
+				var a := 1.0 - clampf(fade_t / fade_dur, 0.0, 1.0)
+				mat.set_shader_parameter("alpha_mul", a)
+				if fade_t >= fade_dur:
+					queue_free()
+			else:
+				mat.set_shader_parameter("alpha_mul", intro)
+
+
+static func spawn_mech_gear_array(parent: Node, pos: Vector3, radius := 2.4, col_bronze := Color(0.96, 0.76, 0.30, 1.0), col_jade := Color(0.24, 0.96, 0.78, 1.0), upright := false) -> MechGearArray:
+	if _sh_gear == null:
+		_sh_gear = Shader.new()
+		_sh_gear.code = SHADER_MECH_GEAR
+	var node := MechGearArray.new()
+	node.position = pos if upright else (pos + Vector3(0.0, 0.06, 0.0))
+	if upright:
+		node.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(radius * 2.0, radius * 2.0)
+	mi.mesh = pm
+	var sm := ShaderMaterial.new()
+	sm.shader = _sh_gear
+	sm.set_shader_parameter("col_bronze", col_bronze)
+	sm.set_shader_parameter("col_jade", col_jade)
+	sm.set_shader_parameter("alpha_mul", 0.0)
+	mi.material_override = sm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi)
+	node.mat = sm
+	parent.add_child(node)
+	return node
+
+
+## 9. 3D 苍碧机关流光箭矢 (从星仪齿轮发射飞向目标后自动释放)
+class LaserBolt extends Node3D:
+	var start_w: Vector3
+	var end_w: Vector3
+	var t := 0.0
+	var dur := 0.24
+
+	func _process(delta: float) -> void:
+		t += delta
+		var p := clampf(t / dur, 0.0, 1.0)
+		global_position = start_w.lerp(end_w, p * p)
+		if t >= dur:
+			queue_free()
+
+
+static func spawn_laser_bolt(parent: Node, start_w: Vector3, end_w: Vector3, col_core := Color(0.86, 1.0, 0.96, 1.0), col_edge := Color(0.18, 0.96, 0.78, 1.0), dur := 0.24) -> LaserBolt:
+	var node := LaserBolt.new()
+	node.start_w = start_w
+	node.end_w = end_w
+	node.dur = maxf(0.06, dur)
+
+	var core := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.01
+	cc.bottom_radius = 0.065
+	cc.height = 1.65
+	cc.radial_segments = 8
+	core.mesh = cc
+	core.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	var cm := StandardMaterial3D.new()
+	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	cm.albedo_color = col_core
+	core.material_override = cm
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(core)
+
+	var glow := MeshInstance3D.new()
+	var gc := CylinderMesh.new()
+	gc.top_radius = 0.02
+	gc.bottom_radius = 0.14
+	gc.height = 2.35
+	gc.radial_segments = 10
+	gc.cap_top = false
+	gc.cap_bottom = false
+	glow.mesh = gc
+	glow.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	glow.position = Vector3(0.0, 0.0, 0.35)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	gm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	gm.albedo_color = Color(col_edge.r, col_edge.g, col_edge.b, 0.85)
+	glow.material_override = gm
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(glow)
+
+	parent.add_child(node)
+	node.global_position = start_w
+	orient_toward(node, end_w)
+	return node
+
+
+## 10. 3D 墨家鲁班奇门星笼 (双层反旋发光棱柱笼, 支持 collapse() 极速坍缩引爆!)
+class EnergyCage extends Node3D:
+	var outer: Node3D
+	var inner: Node3D
+	var outer_mat: StandardMaterial3D
+	var inner_mat: StandardMaterial3D
+	var t := 0.0
+	var collapsing := false
+	var col_t := 0.0
+	var col_dur := 0.28
+	var fading := false
+	var fade_t := 0.0
+	var fade_dur := 0.35
+
+	func collapse(dur := 0.28) -> void:
+		collapsing = true
+		col_t = 0.0
+		col_dur = maxf(0.08, dur)
+
+	func fade_out(dur := 0.35) -> void:
+		fading = true
+		fade_t = 0.0
+		fade_dur = maxf(0.05, dur)
+
+	func _process(delta: float) -> void:
+		t += delta
+		var spd := 2.8 if collapsing else 1.25
+		if outer:
+			outer.rotation.y += delta * spd
+			outer.rotation.x += delta * spd * 0.42
+		if inner:
+			inner.rotation.y -= delta * spd * 1.45
+			inner.rotation.z += delta * spd * 0.65
+		if collapsing:
+			col_t += delta
+			var p := clampf(col_t / col_dur, 0.0, 1.0)
+			var sc := lerpf(1.0, 0.06, p * p)
+			scale = Vector3.ONE * sc
+			if outer_mat:
+				outer_mat.albedo_color.a = 1.0 - smoothstep(0.75, 1.0, p)
+			if inner_mat:
+				inner_mat.albedo_color.a = 1.0 - smoothstep(0.75, 1.0, p)
+			if col_t >= col_dur:
+				queue_free()
+		elif fading:
+			fade_t += delta
+			var a := 1.0 - clampf(fade_t / fade_dur, 0.0, 1.0)
+			if outer_mat:
+				outer_mat.albedo_color.a = a
+			if inner_mat:
+				inner_mat.albedo_color.a = a
+			if fade_t >= fade_dur:
+				queue_free()
+		else:
+			var intro := clampf(t / 0.28, 0.0, 1.0)
+			scale = Vector3.ONE * lerpf(1.65, 1.0, 1.0 - pow(1.0 - intro, 3.0))
+
+
+static func _make_octa_edges(radius: float, col: Color) -> Array:
+	var verts := [
+		Vector3(0.0, radius, 0.0), Vector3(0.0, -radius, 0.0),
+		Vector3(radius, 0.0, 0.0), Vector3(-radius, 0.0, 0.0),
+		Vector3(0.0, 0.0, radius), Vector3(0.0, 0.0, -radius),
+	]
+	var pairs := [
+		[0, 2], [0, 3], [0, 4], [0, 5],
+		[1, 2], [1, 3], [1, 4], [1, 5],
+		[2, 4], [4, 3], [3, 5], [5, 2],
+	]
+	var holder := Node3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_color = col
+	for pr in pairs:
+		var a: Vector3 = verts[pr[0]]
+		var b: Vector3 = verts[pr[1]]
+		var len := a.distance_to(b)
+		var bar := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = radius * 0.022
+		cm.bottom_radius = radius * 0.022
+		cm.height = len
+		cm.radial_segments = 6
+		bar.mesh = cm
+		bar.material_override = mat
+		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bar.position = (a + b) * 0.5
+		var dir := (b - a).normalized()
+		var up := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+		var q := Quaternion(Vector3.UP, dir)
+		if absf(dir.dot(Vector3.UP)) > 0.999:
+			q = Quaternion.IDENTITY
+		bar.basis = Basis(q)
+		holder.add_child(bar)
+	return [holder, mat]
+
+
+static func spawn_energy_cage(parent: Node, pos: Vector3, radius := 2.35, col_jade := Color(0.24, 0.96, 0.78, 1.0), col_bronze := Color(0.96, 0.76, 0.30, 1.0)) -> EnergyCage:
+	var node := EnergyCage.new()
+	node.position = pos + Vector3(0.0, 1.35, 0.0)
+	var o := _make_octa_edges(radius, col_jade)
+	var i := _make_octa_edges(radius * 0.72, col_bronze)
+	node.outer = o[0]
+	node.outer_mat = o[1]
+	node.inner = i[0]
+	node.inner_mat = i[1]
+	node.add_child(node.outer)
+	node.add_child(node.inner)
+	parent.add_child(node)
+	return node
+
+
