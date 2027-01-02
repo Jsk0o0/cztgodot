@@ -1,6 +1,7 @@
 class_name Battle
 extends Node
 const HELD_MORPH := preload("res://scripts/held_morph.gd")
+const BattleE33React := preload("res://scripts/battle/battle_e33_react.gd")
 ## 战斗 (SWDMD_GB.EXE 逆向, 见 scratchpad/re/battle_flow_re.md / battle_formula_re.md 的整理)
 ##   初始化 0x43fb05: 战场 N = BattleField.dat 第 N-1 条 (场景、敌人、站位), 战斗剧情 FIGTALK 第 N-1 槽
 ##   逻辑 27 帧/秒 (0x4675fb(27)); 每帧: FIGTALK → 行动条 → 执行中的招式 → 结算
@@ -51,6 +52,7 @@ var _world: Node3D
 var _cam3d: Camera3D
 var _ui: CanvasLayer
 var hud: BattleHud
+var e33_react: BattleE33React = null
 var active: BattleUnit           # 正在行动的单位 (名牌高亮)
 var _msg: Control
 var _msg_text := ""
@@ -287,6 +289,8 @@ func _default_cam() -> void:
 	cam.set_angles(16, 359, 0)
 	cam.set_distance(1600)
 	cam.zoom_kt = 10.0
+	cam.roll_target = 0.0
+	cam.roll_deg = 0.0
 
 
 ## vcolor: 场景 (WLD) 的「贴图 × 顶点色」—— 原版 TL 顶点 diffuse = 模型顶点色, DX6 默认 MODULATE (逆向见 tools/wld2gltf.py vertex_color);
@@ -651,6 +655,9 @@ func _process(delta: float) -> void:
 	if _hb > 2.0 and OS.get_cmdline_user_args().has("--trace-events"):
 		_hb = 0.0
 		print("HB acting=%s locked=%s result=%s intro=%d" % [acting, locked, result, _intro_runners])
+	if e33_react:
+		e33_react.tick(delta)
+	_e33_cam_tick(delta)
 	cam.tick(delta)
 	_idle_tick()
 	if result != "":
@@ -903,8 +910,56 @@ const TURN_CAM := {
 	1: [Vector3(-260.45, 145, -443.83), Vector3(15, 198, 0), 490.0],   # 车芸 (云狐)
 	2: [Vector3(-60.76, 173, -395.71), Vector3(1, 205, 0), 340.0],     # 嬴诗
 	3: [Vector3(81.8, 191, -462.03), Vector3(6, 194, 0), 370.0]}       # 桓远之
+## 灵动战斗电影镜头 (苍之涛扩展, 默认关闭):
+## 主菜单: 低机位前侧 3/4 英雄特写 (清晰展现角色侧脸、神态与兵器, 人物居左 1/3, 右侧斜向菜单留白) + 50mm 长焦压缩 + 轻荷兰角 + 慢速绕轨漂移
+## [注视点 F, 角度 (俯仰a, 偏航b, 0), 距离 D, 焦距 zoom_k, 荷兰角 roll_deg]
+## 注: 画面水平翻转后, b≈132° 时眼睛在角色右前方低处, 人物面朝右前方稳居左 1/3
+const E33_TURN_CAM := {
+	1: [Vector3(-272.0, 142.0, -455.0), Vector3(4.0, 214.0, 0.0), 420.0, 11.4, -2.5],   # 车芸 + 云狐 (左前 3/4 左1/3构图)
+	2: [Vector3(-145.0, 162.0, -358.0), Vector3(2.5, 210.0, 0.0), 345.0, 11.8, -3.0],   # 嬴诗 (前左 3/4 持剑侧颜左1/3)
+	3: [Vector3(18.0, 176.0, -415.0), Vector3(2.0, 142.0, 0.0), 355.0, 11.8, -2.8]}     # 桓远之 (右前 3/4 侧颜左1/3)
 var _turn_cam_saved := false
 var _turn_closeup := false    # 这个回合用特写
+var _e33_cam_base: Array = []   # 当前英雄机位基准 [ft, angt, dt, zoom_kt, roll]
+var _e33_cam_t := 0.0
+var _e33_sub_active := false
+
+
+func _e33_cam_tick(delta: float) -> void:
+	if not Game.battle_e33():
+		return
+	# 选目标时: 镜头动态摇向当前选中的目标 (左右切怪时镜头丝滑跟随)
+	if hud and hud.cursor_unit != null and hud.cursor_unit.actor != null:
+		var tp: Vector3 = hud.cursor_unit.home
+		for ch in 3:
+			cam.set_mode(ch, 3)
+			cam.set_speed(ch, 7)
+		cam.ft = Vector3(tp.x * 0.42, 95.0, clampf(tp.z * 0.35 - 120.0, -260.0, 120.0))
+		cam.angt = Vector3(13.5, fposmod(354.0 - tp.x * 0.025, 360.0), 0.0)
+		cam.dt = 1320.0
+		cam.zoom_kt = 10.6
+		cam.roll_target = -1.2
+		return
+	if _e33_cam_base.is_empty() or not _turn_cam_saved:
+		return
+	_e33_cam_t += delta
+	# 子菜单 / 技能清单打开时: 自动小幅绕转 + 轻推进, 做出 33 号式「操作即有镜头调度」的层次感
+	var in_sub: bool = hud != null and ((not hud._ring.is_empty() and bool(hud._ring.get("sub", false))) or not hud._list.is_empty())
+	var bft: Vector3 = _e33_cam_base[0]
+	var bang: Vector3 = _e33_cam_base[1]
+	var bd: float = float(_e33_cam_base[2])
+	var bz: float = float(_e33_cam_base[3])
+	var broll: float = float(_e33_cam_base[4])
+	# 电影级慢速弧线绕轨漂移 (比机械上下抖更有摄影机轨拍感)
+	var yaw_dir := -1.0 if bang.y > 180.0 else 1.0
+	var drift_yaw := sin(_e33_cam_t * 0.42) * 4.5 + (14.0 * yaw_dir if in_sub else 0.0)
+	var drift_pitch := cos(_e33_cam_t * 0.55) * 0.9 + (-1.0 if in_sub else 0.0)
+	var drift_d := sin(_e33_cam_t * 0.38) * 10.0 + (-32.0 if in_sub else 0.0)
+	cam.ft = bft + Vector3(sin(_e33_cam_t * 0.45) * 4.0, sin(_e33_cam_t * 0.72) * 2.5 + (6.0 if in_sub else 0.0), 0.0)
+	cam.angt = Vector3(bang.x + drift_pitch, bang.y + drift_yaw, bang.z)
+	cam.dt = bd + drift_d
+	cam.zoom_kt = bz + (0.6 if in_sub else 0.0)
+	cam.roll_target = broll + (-1.0 if in_sub else 0.0)
 
 
 func _player_turn(u: BattleUnit) -> void:
@@ -918,14 +973,28 @@ func _player_turn(u: BattleUnit) -> void:
 	_end_turn_cam()
 
 
-## 开指令环 / 选目标取消回到指令环 (0x44e482): 瞬切到该队员的特写
+## 开指令环 / 选目标取消回到指令环 (0x44e482): 瞬切到该队员的特写 (灵动模式下改为平滑推入低机位越肩)
 func _turn_cam_start(u: BattleUnit) -> void:
 	if not _turn_closeup or _turn_cam_saved:
 		return
 	_saved_cam = {"ft": cam.ft, "angt": cam.angt, "dt": cam.dt, "follow": cam.follow, "off": cam.follow_off}
 	_turn_cam_saved = true
-	var tc: Array = TURN_CAM[u.member]
 	cam.follow = null
+	if Game.battle_e33() and E33_TURN_CAM.has(u.member):
+		var ec: Array = E33_TURN_CAM[u.member]
+		# 先在略宽略侧处起镜, 再丝滑扫入英雄特写 (Whip-in 电影动势)
+		for ch in 3:
+			cam.set_mode(ch, 3)
+			cam.set_speed(ch, 5)
+		cam.set_target(ec[0])
+		cam.set_angles(ec[1].x, ec[1].y, ec[1].z)
+		cam.set_distance(ec[2])
+		cam.zoom_kt = float(ec[3])
+		cam.roll_target = float(ec[4])
+		_e33_cam_base = [ec[0], ec[1], float(ec[2]), float(ec[3]), float(ec[4])]
+		_e33_cam_t = 0.0
+		return
+	var tc: Array = TURN_CAM[u.member]
 	for ch in 3:
 		cam.set_mode(ch, 1)
 	cam.set_target(tc[0])
@@ -933,19 +1002,28 @@ func _turn_cam_start(u: BattleUnit) -> void:
 	cam.set_distance(tc[2])
 
 
-## 进入选目标 (0x44e6a7 开头) 或指令确定后 (0x44380b): 瞬切回特写之前的镜头 —— 特写只在选指令时出现
+## 进入选目标 (0x44e6a7 开头) 或指令确定后 (0x44380b): 瞬切回特写之前的镜头 (灵动模式下平滑拉回战场远景)
 func _end_turn_cam() -> void:
 	if not _turn_cam_saved:
 		return
 	_turn_cam_saved = false
+	_e33_cam_base.clear()
+	var smooth := Game.battle_e33()
 	for ch in 3:
-		cam.set_mode(ch, 1)   # 瞬切
+		cam.set_mode(ch, 3 if smooth else 1)
+		if smooth:
+			cam.set_speed(ch, 6)
+	if smooth:
+		cam.zoom_kt = 10.0
+		cam.roll_target = 0.0
 	cam.follow = _saved_cam.get("follow")
 	cam.follow_off = _saved_cam.get("off", Vector3.ZERO)
 	cam.set_target(_saved_cam.get("ft", cam.ft))
 	var ag: Vector3 = _saved_cam.get("angt", cam.angt)
 	cam.set_angles(ag.x, ag.y, ag.z)
 	cam.set_distance(float(_saved_cam.get("dt", cam.dt)))
+	cam.zoom_kt = 10.0
+	cam.roll_target = 0.0
 
 
 ## 招式开始前 (黑龙覆盖: 我方下指令后先恢复镜头 0x468d20)
@@ -963,6 +1041,8 @@ func _restore_cam() -> void:
 	var ag: Vector3 = _saved_cam.get("angt", cam.angt)
 	cam.set_angles(ag.x, ag.y, ag.z)
 	cam.set_distance(float(_saved_cam.get("dt", cam.dt)))
+	cam.zoom_kt = 10.0
+	cam.roll_target = 0.0
 
 
 func _player_turn_body(u: BattleUnit) -> void:
@@ -3215,6 +3295,14 @@ func _do_defend(u: BattleUnit) -> void:
 	await get_tree().create_timer(0.6).timeout
 
 
+func _e33_r() -> BattleE33React:
+	if not Game.battle_e33():
+		return null
+	if e33_react == null:
+		e33_react = BattleE33React.new(self, Game)
+	return e33_react
+
+
 func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool, settle := true) -> void:
 	if ts.size() == 1 and ts[0] is BattleUnit and ts[0] != u:
 		_cur_target = ts[0]   # [0x925254]: 单体招式的目标 (群体时存什么未查, 不记)
@@ -3222,6 +3310,14 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	for x in [u] + ts:
 		if x is BattleUnit and x.summon and not x.dead and x.actor:
 			fade_unit(x, false, 0xff)
+	var er := _e33_r()
+	if er and settle:
+		var hits_foe := u.party and ts.any(func(x): return x is BattleUnit and not x.party)
+		var hits_party := not u.party and ts.any(func(x): return x is BattleUnit and x.party)
+		if hits_foe:
+			await er.run_attack_qte(u, not bool(rec.get("_normal", false)))
+		elif hits_party:
+			er.begin_defense(u, ts, rec)
 	var a: Dictionary = db.atk.get(str(atk_id), {})
 	var steps: Array = a.get("steps", [])
 	if a.has("variants"):
@@ -3253,6 +3349,18 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	if not u.dead:
 		rest_face(u)
 	aura_fade(u, true, 20)   # 0x44127d: 行动结束 (+0x19cc) 后光环以每帧 20 淡入
+	if er:
+		er.reset_attack_mult()
+		if er.def_active:
+			var res := er.end_defense()
+			var is_j: bool = str(res.get("kind", "")) == "jump"
+			for cu in res.get("units", []):
+				if result != "" or u.dead or u.absent or cu.dead:
+					break
+				er.begin_counter(cu, u, is_j)
+				await get_tree().create_timer(0.28).timeout
+				await _do_attack(cu, [u], false, true)
+				er.end_counter()
 
 
 func _default_cam_smooth() -> void:
@@ -3263,6 +3371,8 @@ func _default_cam_smooth() -> void:
 	cam.set_angles(16, 359, 0)
 	cam.set_distance(1600)
 	cam.zoom_kt = 10.0
+	cam.roll_target = 0.0
+	cam.roll_deg = 0.0
 
 
 ## 结算一次 (0x443cd8 → 0x437858 → 0x437320)
@@ -3287,9 +3397,16 @@ func apply_settle(att: BattleUnit, t: BattleUnit, rec: Dictionary, hit_result: i
 	if sid >= 6024 and sid <= 6027 and hit_result == 1 and not rec.get("_normal", false):
 		_mech_skill(att, t, sid)   # 木甲术: 不走普通伤害公式 (0x437ba5 / 0x4388fa)
 		return
+	# 灵动战斗阶段 2: 敌方攻击结算前拦截即时格挡 / 闪避 (原版关闭时跳过)
+	if e33_react != null and Game.battle_e33() and hit_result == 1 and e33_react.try_defend(att, t, rec):
+		return
 	var r := Formula.settle(att, t, rec, hit_result, crit)
 	if rec.has("_scale") and int(r.hp) > 0:
 		r.hp = maxi(1, int(r.hp) + Formula.amount(int(rec._scale), int(r.hp)))   # dmg × (1 + p0%)
+	if e33_react != null and Game.battle_e33() and int(r.hp) > 0 and att.party and not t.party:
+		var mult := e33_react.consume_attack_mult(att)
+		if not is_equal_approx(mult, 1.0):
+			r.hp = maxi(1, int(roundf(float(r.hp) * mult)))
 	if OS.get_cmdline_user_args().has("--trace-events"):
 		print("SETTLE %s→%s hit=%d crit=%s atk=%d def=%d result=%s" % [att.name, t.name, hit_result, crit,
 			att.stat("atk"), t.stat("def"), str(r)])
@@ -4399,6 +4516,8 @@ static func set_anim_rate(battle: bool) -> void:
 
 
 func _exit_tree() -> void:
+	if e33_react:
+		e33_react.cleanup()
 	set_anim_rate(false)
 
 

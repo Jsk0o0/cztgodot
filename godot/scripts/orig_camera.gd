@@ -31,6 +31,8 @@ var follow: Node3D             # 跟随的节点 (每 tick 把注视点目标设
 var follow_off := Vector3.ZERO
 var zoom_k := 10.0
 var zoom_kt := 10.0
+var roll_deg := 0.0            # 扩展用画面滚转 (荷兰角, 默认 0 = 原版)
+var roll_target := 0.0
 var view_dist := 10000.0
 ## 镜头类型 (事件 0x49 camera_type → 0x45faf9): 1 普通环绕跟随; 4 固定机位 — 冻结当前眼睛位置, 之后只转头看注视点
 ##   (俯仰 / 偏航 / 距离都不起作用); 从 4 切回 1 时把目标偏航改成「固定眼睛 → 注视点」的方向 (0x460f68), 画面不跳;
@@ -269,6 +271,7 @@ func _step() -> void:
 		_:
 			d = dt
 	zoom_k = move_toward(zoom_k, zoom_kt, 0.5)
+	roll_deg = lerpf(roll_deg, roll_target, 0.18)
 
 
 func eye_and_focus() -> Array:
@@ -307,3 +310,5 @@ func apply() -> void:
 			var yaw := deg_to_rad(ang.y)
 			up = Vector3(sin(yaw), 0.0, cos(yaw))
 		cam.look_at_from_position(ef[0], ef[1], up)
+		if absf(roll_deg) > 0.01:
+			cam.rotate_object_local(Vector3.FORWARD, deg_to_rad(roll_deg))

@@ -835,6 +835,11 @@ func _process(_delta: float) -> void:
 			var m: Array = sl.marks[k]
 			if str(m[1]) == "g" or sl.done.has(k):
 				continue
+			if str(m[1]) == "d" and bt.e33_react != null and bt.e33_react.def_active:
+				var rem := (float(m[0]) - who.pose_tick) * TICK
+				if rem > 0.0 and rem <= bt.e33_react.WARN_LEAD:
+					for wt in targets:
+						bt.e33_react.warn_hit(wt, rem)
 			if who.pose_tick >= float(m[0]):
 				sl.done[k] = true
 				for t in targets:

@@ -1209,6 +1209,21 @@ func cg_seen(file: String) -> bool:
 	return k != "" and bool(settings.get_value("battle", "skip_seen_cg", false)) and _seen_cg.has(k)
 
 
+## 灵动战斗界面 (苍之涛扩展，默认关闭): 越肩动态镜头 + 古风斜向菜单 + 行动顺序卷轴 + 即时防反 / QTE
+func battle_e33() -> bool:
+	if State.is_swd4():
+		return false
+	return bool(settings.get_value("battle", "e33_ui", false)) or OS.get_cmdline_user_args().has("--e33")
+
+
+func battle_e33_auto_qte() -> bool:
+	return battle_e33() and (bool(settings.get_value("battle", "e33_auto_qte", false)) or OS.get_cmdline_user_args().has("--e33-auto-qte"))
+
+
+func battle_e33_relaxed() -> bool:
+	return battle_e33() and (bool(settings.get_value("battle", "e33_relaxed", false)) or OS.get_cmdline_user_args().has("--e33-relaxed"))
+
+
 func mark_cg_seen(file: String) -> void:
 	var k := _cg_key(file)
 	if k == "" or _seen_cg.has(k):

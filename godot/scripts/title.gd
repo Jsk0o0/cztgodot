@@ -1235,6 +1235,25 @@ func _show_settings() -> void:
 	skb.button_pressed = bool(Game.get_setting("battle", "skip_seen_cg", false))
 	skb.toggled.connect(func(on): Game.set_setting("battle", "skip_seen_cg", on))
 	v.add_child(skb)
+	if not State.is_swd4():
+		var e33b := CheckBox.new()
+		e33b.text = "灵动战斗模式（33号古风界面、越肩镜头、即时格挡/闪避/跳跃与QTE；关=原版）"
+		_brown_check(e33b)
+		e33b.button_pressed = bool(Game.get_setting("battle", "e33_ui", false))
+		e33b.toggled.connect(func(on): Game.set_setting("battle", "e33_ui", on))
+		v.add_child(e33b)
+		var qteb := CheckBox.new()
+		qteb.text = "    ├ 自动完成攻击 QTE（手残辅助，无需手动按键）"
+		_brown_check(qteb)
+		qteb.button_pressed = bool(Game.get_setting("battle", "e33_auto_qte", false))
+		qteb.toggled.connect(func(on): Game.set_setting("battle", "e33_auto_qte", on))
+		v.add_child(qteb)
+		var relb := CheckBox.new()
+		relb.text = "    └ 宽松防反窗口（格挡 / 闪避 / 跳跃判定更宽容）"
+		_brown_check(relb)
+		relb.button_pressed = bool(Game.get_setting("battle", "e33_relaxed", false))
+		relb.toggled.connect(func(on): Game.set_setting("battle", "e33_relaxed", on))
+		v.add_child(relb)
 	v.add_child(HSeparator.new())
 	var note := _label(Game.DISCLAIMER, Game.font_body, 12, Color(BROWN, 0.85))
 	note.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY

@@ -274,12 +274,27 @@ func _draw_swim() -> void:
 		_draw_act(_act_frame(9314, int(d[0]), 0, true), d[1], d[2])
 
 
+const BattleHudE33 := preload("res://scripts/battle/battle_hud_e33.gd")
+var _e33: BattleHudE33 = null
+var _e33_shortcut := -1
+
+
+func _e33_on() -> bool:
+	if not Game.battle_e33():
+		return false
+	if _e33 == null:
+		_e33 = BattleHudE33.new(self, Game)
+	return true
+
+
 func _draw() -> void:
 	if bt == null:
 		return
 	if not bt.puzzle.is_empty():
 		_draw_puzzle()
 		return
+	if _e33_on():
+		_e33.draw_vignette()
 	_draw_enemy_icons()
 	_draw_atb()
 	# 0x45108a: [0x4e38a0] ≠ 1 时下方面板、队员栏、自动 / 逃跑按钮都不画 (按钮的鼠标点击也在这段里, 一起失效)
@@ -296,9 +311,12 @@ func _draw() -> void:
 	if not _list.is_empty():
 		_draw_list()
 	_draw_rest()
+	if _e33_on() and bt.e33_react != null:
+		bt.e33_react.draw(_c)
 
 
 func _draw_bottom() -> void:
+	# 灵动战斗模式也保留苍之涛原版底部大头立绘与属性面板
 	# 底框 (宽屏: 左侧装饰贴屏幕左边, 右下一组贴右边, 底部木纹条铺满整屏; 4:3 时 _R() = 0, 和原版一样)
 	_img(main(0), Vector2(-_R(), 480))
 	_img(main(1), Vector2(-_R(), 430))
@@ -573,6 +591,9 @@ func _draw_enemy_icons() -> void:
 
 ## 行动条 (0x451330 / 0x432135)
 func _draw_atb() -> void:
+	if _e33_on():
+		_e33.draw_turn_order()
+		return
 	_c.draw_set_transform(Vector2(_R(), 0.0))
 	_img(main(27), Vector2(545, 50))
 	_img(main(28), Vector2(545, 50))
@@ -600,6 +621,9 @@ func _draw_atb() -> void:
 
 ## 目标信息 (0x45a1e9): 选目标时的目标, 或场上只剩一个敌人
 func _draw_target() -> void:
+	if _e33_on():
+		_e33.draw_target()
+		return
 	var u := target
 	if u == null:
 		var es: Array = bt.alive(false)
@@ -627,6 +651,13 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 	sel = sel % 4
 	_ring = {"labels": labels, "enabled": enabled, "sub": sub, "center": center, "sel": sel, "t": 0.0}
 	_ring_keys.clear()
+	_e33_shortcut = -1
+	if _e33_on():
+		var slots: Array = _e33.ring_slots(_ring)
+		for sk in slots:
+			if _usable(sk):
+				_ring.sel = sk
+				break
 	if bt.auto_pick():
 		await get_tree().create_timer(0.35).timeout
 		_ring = {}
@@ -644,6 +675,14 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 		var r := _ring_hit() if mok else -1
 		var click := _clicked()
 		var rclick := _rclicked()
+		if _e33_on() and _e33_shortcut >= 0:
+			var sc: int = _e33.ring_shortcut(_ring, _e33_shortcut)
+			_e33_shortcut = -1
+			if sc >= 0 and _usable(sc):
+				_ring = {}
+				Game.play_sound(Game.SFX_UI_OK)
+				return sc
+			Game.play_sound(Game.SFX_UI_ERROR)
 		if r >= 0 and r != _ring.sel and _usable(r):
 			_ring.sel = r
 			Game.play_sound(Game.SFX_UI_SELECT)
@@ -652,15 +691,30 @@ func ring(labels: Array, enabled: Array, sub := false, center := "") -> int:
 		# 所以按住方向键: 第一下选中, 连发到了就确认。以前只会选中, 要再按确认键
 		var dk: Array = _ring_keys.duplicate()
 		_ring_keys.clear()
-		for d in dk:
-			if _ring.sel == d and _usable(d):
-				_ring = {}
-				Game.play_sound(Game.SFX_UI_SELECT)
-				Game.play_sound(Game.SFX_UI_OK)
-				return d
-			if _usable(d) and _ring.sel != d:
-				_ring.sel = d
-				Game.play_sound(Game.SFX_UI_SELECT)
+		if _e33_on():
+			var slots: Array = _e33.ring_slots(_ring)
+			for d in dk:
+				if d in [0, 1] and slots.size() > 0:
+					var cur_i: int = slots.find(int(_ring.sel))
+					if cur_i < 0:
+						cur_i = 0
+					var dir := -1 if d == 0 else 1
+					for step_i in slots.size():
+						var ni: int = (cur_i + dir * (step_i + 1) + slots.size() * 4) % slots.size()
+						if _usable(slots[ni]):
+							_ring.sel = slots[ni]
+							Game.play_sound(Game.SFX_UI_SELECT)
+							break
+		else:
+			for d in dk:
+				if _ring.sel == d and _usable(d):
+					_ring = {}
+					Game.play_sound(Game.SFX_UI_SELECT)
+					Game.play_sound(Game.SFX_UI_OK)
+					return d
+				if _usable(d) and _ring.sel != d:
+					_ring.sel = d
+					Game.play_sound(Game.SFX_UI_SELECT)
 		if Input.is_action_just_pressed("ui_focus_next"):
 			_ring.sel = _step(_ring.sel, 1)
 		elif Input.is_action_just_pressed("ui_accept") or (r >= 0 and click):
@@ -700,6 +754,8 @@ func _mpos() -> Vector2:
 
 
 func _ring_hit() -> int:
+	if _e33_on():
+		return _e33.ring_hit(_ring, _mpos())
 	var m := _mpos() - Vector2(_R(), 0.0)
 	for k in 4:
 		if Rect2(_ring_pos(k), Vector2(66, 66)).has_point(m):
@@ -742,6 +798,9 @@ func _rclicked() -> bool:
 
 
 func _draw_ring() -> void:
+	if _e33_on():
+		_e33.draw_ring(_ring)
+		return
 	_c.draw_set_transform(Vector2(_R(), 0.0))
 	_img(main(12), Vector2(500, 150))
 	if _ring.sub:
@@ -899,17 +958,23 @@ func list(title: String, pages: Array, tabs: int, page := 0, juji := false) -> V
 			_list = {}
 			return null
 		var es: Array = _list.pages[_list.page]
-		var m := _mpos() - LIST_POS if _mouse_ok() else Vector2(-1e6, -1e6)
 		var hover := -1
-		if m.x >= 0 and m.x < 275 and m.y >= 37:
-			hover = _list.top + int((m.y - 37) / 25)
-			if hover >= es.size() or hover - _list.top >= LIST_ROWS:
-				hover = -1
+		var tab := -1
+		if _e33_on():
+			if _mouse_ok():
+				var h: Dictionary = _e33.list_hit(_list, _mpos())
+				hover = int(h.get("row", -1))
+				tab = int(h.get("tab", -1))
+		else:
+			var m := _mpos() - LIST_POS if _mouse_ok() else Vector2(-1e6, -1e6)
+			if m.x >= 0 and m.x < 275 and m.y >= 37:
+				hover = _list.top + int((m.y - 37) / 25)
+				if hover >= es.size() or hover - _list.top >= LIST_ROWS:
+					hover = -1
+			if _list.tabs >= 0 and m.y >= 3 and m.y < 33 and m.x >= 25 and m.x < 25 + 32 * 3:
+				tab = int((m.x - 25) / 32)
 		if hover >= 0:
 			_list.sel = hover
-		var tab := -1
-		if _list.tabs >= 0 and m.y >= 3 and m.y < 33 and m.x >= 25 and m.x < 25 + 32 * 3:
-			tab = int((m.x - 25) / 32)
 		var click := _clicked()
 		if Input.is_action_just_pressed("ui_down"):
 			_list.sel = mini(_list.sel + 1, es.size() - 1)
@@ -942,6 +1007,9 @@ func list(title: String, pages: Array, tabs: int, page := 0, juji := false) -> V
 
 
 func _draw_list() -> void:
+	if _e33_on():
+		_e33.draw_list(_list)
+		return
 	var o := LIST_POS
 	_img(tex(LIST % 0), o)
 	var title := str(_list.title)
@@ -1063,6 +1131,9 @@ var _ring_keys: Array = []   # 指令环显示时按下 / 连发 (系统按键�
 
 ## 右下按钮: 自动攻击 / 逃跑 (0x451210)
 func _input(e: InputEvent) -> void:
+	if _e33_on() and bt and bt.e33_react != null and bt.e33_react.handle_input(e):
+		get_viewport().set_input_as_handled()
+		return
 	if not _ring.is_empty() and e.is_pressed() and not (e is InputEventMouse):
 		for d in 4:
 			if e.is_action(["ui_up", "ui_down", "ui_left", "ui_right"][d]):
@@ -1089,6 +1160,11 @@ func _input(e: InputEvent) -> void:
 			if e.is_action(act):
 				Game.kb_mode = true
 	if e is InputEventKey and e.pressed and not e.echo:
+		if _e33_on() and not _ring.is_empty() and e.keycode in [KEY_1, KEY_2, KEY_3, KEY_4]:
+			_e33_shortcut = e.keycode - KEY_1
+			Game.kb_mode = true
+			get_viewport().set_input_as_handled()
+			return
 		if e.keycode in [KEY_A, Pad.Y]:
 			auto = not auto
 		elif e.keycode in [KEY_Q, KEY_R, Pad.X] and not bt.no_escape and not _ring.is_empty():   # 逃跑键 0x71 Q / 0x72 R, 只在指令环状态 1 / 2 (0x44d0c3)

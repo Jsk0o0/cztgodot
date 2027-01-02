@@ -1,0 +1,638 @@
+extends RefCounted
+## 苍之涛 · 灵动战斗阶段 2 核心控制器 (即时格挡 / 闪避 / 全段格挡破招反击 / 攻击收缩环 QTE)
+## 仅在 Game.battle_e33() 开启时启用; 不直接引用 Autoload, 避免预编译顺序依赖
+
+const INK_DEEP := Color(0.045, 0.038, 0.033, 0.88)
+const BAMBOO := Color(0.93, 0.86, 0.71, 0.96)
+const GOLD := Color(0.90, 0.74, 0.40, 1.0)
+const GOLD_BRIGHT := Color(1.0, 0.88, 0.55, 1.0)
+const GOLD_DIM := Color(0.60, 0.47, 0.25, 0.82)
+const VERMILION := Color(0.84, 0.22, 0.16, 0.98)
+const PAPER := Color(0.96, 0.92, 0.84, 1.0)
+const CYAN_DODGE := Color(0.45, 0.84, 0.92, 0.95)
+
+const DODGE_WINDOW := 0.24     # 闪避有效窗口 (秒)
+const PERFECT_DODGE := 0.11    # 极闪精准段 (秒)
+const PARRY_WINDOW := 0.14     # 格挡有效窗口 (秒)
+const PARRY_WINDOW_SHI := 0.17 # 嬴诗专属稍宽格挡窗 (秒)
+const JUMP_WINDOW := 0.25      # 跳跃躲避下盘 / 全体震波有效窗口 (秒)
+const INPUT_COOLDOWN := 0.30   # 防连点滥按冷却 (秒)
+const WARN_LEAD := 0.44        # 命中预警提前量 (秒)
+const JUMP_KWS := ["震", "扫", "踏", "裂", "地", "浪", "波", "崩", "冲", "吼"]
+
+var bt: Node
+var game: Node
+
+# ---- 攻击 QTE 状态 ----
+var qte_active := false
+var qte_t := 0.0
+var qte_dur := 0.78
+var qte_target := 0.54
+var qte_grade := ""            # "" / "perfect" / "good" / "miss"
+var qte_mult := 1.0            # 当前招式伤害倍率 (1.0 / 1.15 / 1.35)
+var qte_resolved := false
+var qte_resolve_t := 0.0
+var _qte_pressed := false
+
+# ---- 敌方攻击即时防反状态 ----
+var def_active := false
+var def_is_jump := false       # 本次为下盘/全体震波跳跃技 (须按 W 纵身跃起并可触发凌空反劈)
+var def_attacker = null
+var def_targets: Array = []    # 可操作的我方受击目标
+var parry_hits := {}           # BattleUnit -> 格挡成功次数
+var jump_hits := {}            # BattleUnit -> 腾跃成功次数
+var took_hits := {}            # BattleUnit -> 实际吃伤次数
+var _action_kind := ""         # "parry" / "dodge" / "jump"
+var _action_t := -10.0         # 按下时的单调时间 (秒)
+var _action_cd := 0.0          # 冷却倒计时
+var _in_counter := false       # 正在执行破招反击 / 凌空反劈 (不套娃触发 QTE / 防反)
+var _counter_is_jump := false
+
+# ---- 预警与视觉反馈特效 ----
+var warnings: Array = []       # [{unit, rem, total, sound_done}]
+var banners: Array = []        # [{text, sub, col, t, dur, big}]
+var bursts: Array = []         # [{pos, col, t, dur, parry}]
+var _hitstop_left := 0.0       # 顿帧剩余真实时间 (秒)
+var _prev_ts := 1.0
+var _shake_left := 0.0
+
+
+func _init(battle_node: Node, g: Node) -> void:
+	bt = battle_node
+	game = g
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+func _args() -> PackedStringArray:
+	return OS.get_cmdline_user_args()
+
+
+func _unit_controllable(u) -> bool:
+	if u == null or not u.party or u.summon or u.dead or u.absent:
+		return false
+	# 昏睡(0x4) / 石化(0x8) / 冰冻(0x20) / 封魔不拦 / 混乱(0x10) / 麻痹(0x40) 不能主动格挡闪避
+	var bad := 0x4 | 0x8 | 0x10 | 0x20 | 0x40
+	return (int(u.status) & bad) == 0
+
+
+# ---------------- 每帧更新 (顿帧 / 冷却 / 预警 / 视觉特效) ----------------
+
+func tick(delta: float) -> void:
+	var real_dt := delta / maxf(Engine.time_scale, 0.05)
+	if _hitstop_left > 0.0:
+		_hitstop_left -= real_dt
+		if _hitstop_left <= 0.0:
+			_hitstop_left = 0.0
+			Engine.time_scale = _prev_ts
+	if _shake_left > 0.0:
+		_shake_left -= real_dt
+		if _shake_left <= 0.0 and bt and bt.cam:
+			bt.cam.shake(false)
+	if _action_cd > 0.0:
+		_action_cd = maxf(0.0, _action_cd - real_dt)
+	# 更新预警倒计时
+	for w in warnings:
+		w.rem = float(w.rem) - delta
+	warnings = warnings.filter(func(w): return float(w.rem) > -0.10)
+	# 更新文字横幅与爆发光环
+	for b in banners:
+		b.t = float(b.t) + real_dt
+	banners = banners.filter(func(b): return float(b.t) < float(b.dur))
+	for p in bursts:
+		p.t = float(p.t) + real_dt
+	bursts = bursts.filter(func(p): return float(p.t) < float(p.dur))
+
+
+func hitstop(sec: float, shake := false) -> void:
+	if _hitstop_left <= 0.0:
+		_prev_ts = Engine.time_scale
+	_hitstop_left = maxf(_hitstop_left, sec)
+	Engine.time_scale = 0.06
+	if shake and bt and bt.cam:
+		bt.cam.shake(true)
+		_shake_left = maxf(_shake_left, sec + 0.12)
+
+
+func cleanup() -> void:
+	if _hitstop_left > 0.0:
+		_hitstop_left = 0.0
+		Engine.time_scale = 1.0
+	if _shake_left > 0.0 and bt and bt.cam:
+		bt.cam.shake(false)
+		_shake_left = 0.0
+	qte_active = false
+	def_active = false
+	warnings.clear()
+
+
+# ---------------- 输入处理 (由 BattleHud._input 转发) ----------------
+
+func handle_input(e: InputEvent) -> bool:
+	if qte_active and not qte_resolved:
+		var hit_qte := false
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_J]:
+			hit_qte = true
+		elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			hit_qte = true
+		if hit_qte:
+			_qte_pressed = true
+			return true
+	if def_active:
+		if e is InputEventKey and e.pressed and not e.echo:
+			if def_is_jump and e.keycode in [KEY_W, KEY_UP, KEY_SPACE]:
+				return trigger_input("jump")
+			if not def_is_jump and e.keycode == KEY_SPACE:
+				return trigger_input("dodge")
+			if not def_is_jump and e.keycode in [KEY_E, KEY_SHIFT]:
+				return trigger_input("parry")
+		elif not def_is_jump and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+			return trigger_input("parry")
+	return false
+
+
+func trigger_input(kind: String) -> bool:
+	if kind == "qte" and qte_active and not qte_resolved:
+		_qte_pressed = true
+		return true
+	if not def_active or _action_cd > 0.0:
+		return false
+	if kind not in ["parry", "dodge", "jump"]:
+		return false
+	_action_kind = kind
+	_action_t = _now()
+	_action_cd = INPUT_COOLDOWN
+	# 立刻给出轻量起手动作反馈 (不挡后续结算动作)
+	if kind == "parry":
+		game.play_sound(game.SFX_UI_SELECT)
+		for u in def_targets:
+			if u.actor and u.actor.has_pose(24):
+				u.actor.play(24)
+	elif kind == "jump":
+		game.play_sound(516)
+		for u in def_targets:
+			_jump_visual(u, 1.30, 0.36)
+	else:
+		game.play_sound(516)
+		for u in def_targets:
+			_sidestep_visual(u, 45.0, 0.16)
+	return true
+
+
+# ---------------- 我方进攻起手 QTE ----------------
+
+func run_attack_qte(u, is_skill := false) -> float:
+	qte_mult = 1.0
+	if _in_counter or u == null or not u.party or u.summon or bt.auto_pick():
+		return 1.0
+	qte_active = true
+	qte_t = 0.0
+	qte_dur = 0.80 if is_skill else 0.74
+	qte_target = 0.56 if is_skill else 0.50
+	qte_grade = ""
+	qte_resolved = false
+	qte_resolve_t = 0.0
+	_qte_pressed = false
+	var auto_qte: bool = game.battle_e33_auto_qte()
+	var tree: SceneTree = bt.get_tree()
+	while qte_active:
+		await tree.process_frame
+		var dt := tree.root.get_process_delta_time()
+		if not qte_resolved:
+			qte_t += dt
+			if auto_qte and qte_t >= qte_target:
+				_qte_pressed = true
+			if _qte_pressed:
+				_qte_pressed = false
+				var diff := absf(qte_t - qte_target)
+				if diff <= 0.085:
+					qte_grade = "perfect"
+					qte_mult = 1.35
+					u.juji = mini(100, int(u.juji) + 12)
+					game.play_sound(553)
+					bursts.append({"pos": Vector2(400.0, 350.0), "col": GOLD_BRIGHT, "t": 0.0, "dur": 0.36, "parry": true})
+					add_banner("破 · 极", "威力 135%  ·  蓄劲 +12", GOLD_BRIGHT, 0.75, false)
+					hitstop(0.045, true)
+				elif diff <= 0.175:
+					qte_grade = "good"
+					qte_mult = 1.15
+					u.juji = mini(100, int(u.juji) + 5)
+					game.play_sound(game.SFX_UI_OK)
+					bursts.append({"pos": Vector2(400.0, 350.0), "col": GOLD, "t": 0.0, "dur": 0.28, "parry": false})
+					add_banner("劲", "威力 115%  ·  蓄劲 +5", GOLD, 0.60, false)
+				else:
+					qte_grade = "miss"
+					qte_mult = 1.0
+				qte_resolved = true
+				qte_resolve_t = 0.0
+			elif qte_t >= qte_dur:
+				qte_grade = "miss"
+				qte_mult = 1.0
+				qte_resolved = true
+				qte_resolve_t = 0.14   # 超时立即退出, 不拖节奏
+		else:
+			qte_resolve_t += dt
+			if qte_resolve_t >= 0.20:
+				break
+	qte_active = false
+	return qte_mult
+
+
+func consume_attack_mult(att) -> float:
+	if _in_counter and att and att.party:
+		if _counter_is_jump:
+			return 1.70 if int(att.member) == 2 else 1.55
+		return 1.65 if int(att.member) == 2 else 1.45
+	if att and att.party:
+		return qte_mult
+	return 1.0
+
+
+func reset_attack_mult() -> void:
+	qte_mult = 1.0
+
+
+# ---------------- 敌方攻击即时防御 (闪避 / 格挡 / 预警) ----------------
+
+func _is_jump_attack(rec: Dictionary, targets: Array) -> bool:
+	if _args().has("--e33-force-jump"):
+		return true
+	if targets.size() >= 2 or int(rec.get("scope", 0)) == 1:
+		return true
+	var nm := str(rec.get("name", ""))
+	if nm != "" and not bool(rec.get("_normal", false)):
+		for kw in JUMP_KWS:
+			if nm.contains(kw):
+				return true
+	return false
+
+
+func begin_defense(att, targets: Array, rec: Dictionary = {}) -> void:
+	def_active = false
+	def_is_jump = false
+	def_attacker = null
+	def_targets.clear()
+	parry_hits.clear()
+	jump_hits.clear()
+	took_hits.clear()
+	warnings.clear()
+	_action_kind = ""
+	_action_t = -10.0
+	_action_cd = 0.0
+	if _in_counter or att == null or att.party or bt.auto_pick():
+		return
+	for t in targets:
+		if _unit_controllable(t):
+			def_targets.append(t)
+	if def_targets.is_empty():
+		return
+	def_active = true
+	def_attacker = att
+	def_is_jump = _is_jump_attack(rec, def_targets)
+	if def_is_jump:
+		# 跳跃技起手即亮金色「跃」字预警并响提示音
+		game.play_sound(527)
+		for t in def_targets:
+			warnings.append({"unit": t, "rem": 0.48, "total": 0.48, "jump": true})
+
+
+## 由 AtkRunner 在 pose 即将抵达 'd' 记号前提前调用 (自动覆盖全游戏怪物)
+func warn_hit(t, rem: float) -> void:
+	if not def_active or not def_targets.has(t):
+		return
+	if rem > WARN_LEAD or rem < 0.0:
+		return
+	for w in warnings:
+		if w.unit == t and absf(float(w.rem) - rem) < 0.20:
+			w.rem = rem
+			return
+	warnings.append({"unit": t, "rem": rem, "total": maxf(rem, 0.22)})
+	game.play_sound(game.SFX_UI_SELECT)
+
+
+## 在 Battle.apply_settle 扣血前拦截: 返回 true 表示本次攻击被格挡或闪避, 完全免伤
+func try_defend(att, t, rec: Dictionary) -> bool:
+	if not def_active or att == null or att.party or not def_targets.has(t):
+		return false
+	# 只拦截敌方伤害/有害攻击 (忽略纯补血)
+	var sub := int(rec.get("sub", 0))
+	if not rec.get("_normal", false) and sub in [202, 302]:
+		return false
+	var now := _now()
+	var elapsed := now - _action_t
+	var scale := 1.45 if game.battle_e33_relaxed() else 1.0
+	var auto_p := _args().has("--e33-auto-parry")
+	var auto_d := _args().has("--e33-auto-dodge")
+	var auto_j := _args().has("--e33-auto-jump")
+	if def_is_jump:
+		# 跳跃技: 必须纵身跃起躲避 (宽松模式 1.45× 窗口)
+		if auto_j or (_action_kind == "jump" and elapsed >= 0.0 and elapsed <= JUMP_WINDOW * scale):
+			jump_hits[t] = int(jump_hits.get(t, 0)) + 1
+			_on_jump_success(t)
+			return true
+		took_hits[t] = int(took_hits.get(t, 0)) + 1
+		return false
+	var pwin := (PARRY_WINDOW_SHI if int(t.member) == 2 else PARRY_WINDOW) * scale
+	# 1. 完美格挡判定
+	if auto_p or (_action_kind == "parry" and elapsed >= 0.0 and elapsed <= pwin):
+		parry_hits[t] = int(parry_hits.get(t, 0)) + 1
+		_on_parry_success(t)
+		return true
+	# 2. 闪避 / 极闪判定
+	if auto_d or (_action_kind == "dodge" and elapsed >= 0.0 and elapsed <= DODGE_WINDOW * scale):
+		var perfect := auto_d or elapsed <= PERFECT_DODGE * scale
+		_on_dodge_success(t, perfect)
+		return true
+	# 3. 没按中 → 正常吃伤害
+	took_hits[t] = int(took_hits.get(t, 0)) + 1
+	return false
+
+
+func _on_jump_success(t) -> void:
+	game.play_sound(516)
+	_jump_visual(t, 1.45, 0.42)
+	var sp := _unit_screen(t)
+	bursts.append({"pos": sp, "col": GOLD_BRIGHT, "t": 0.0, "dur": 0.40, "parry": true})
+	var j_gain := 20 if int(t.member) == 1 else 15
+	t.juji = mini(100, int(t.juji) + j_gain)
+	# 全体同跃时避免叠三条横幅
+	for b in banners:
+		if str(b.text) == "腾  跃" and float(b.t) < 0.15:
+			return
+	add_banner("腾  跃", "蓄劲 +%d  ·  凌空反劈就绪" % j_gain, GOLD_BRIGHT, 0.80, false)
+
+
+func _jump_visual(u, height: float, dur: float) -> void:
+	if u == null or u.actor == null:
+		return
+	var a = u.actor
+	var home_w: Vector3 = bt.to_world(u.home)
+	var peak_w := home_w + Vector3(0.0, height, 0.0)
+	var tw: Tween = bt.create_tween()
+	tw.tween_property(a, "global_position", peak_w, dur * 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(a, "global_position", home_w, dur * 0.58).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+func _on_parry_success(t) -> void:
+	game.play_sound(553)   # 清脆剑刃相击「铿！」
+	if t.actor and t.actor.has_pose(24):
+		t.actor.play(24)
+	hitstop(0.065, true)
+	var sp := _unit_screen(t)
+	bursts.append({"pos": sp, "col": GOLD_BRIGHT, "t": 0.0, "dur": 0.42, "parry": true})
+	# 三主角差异化资源回报
+	var j_gain := 24 if int(t.member) == 1 else (18 if int(t.member) == 2 else 14)
+	t.juji = mini(100, int(t.juji) + j_gain)
+	var mp_gain := 0
+	var sp_gain := 0
+	if int(t.member) == 3:
+		mp_gain = maxi(8, int(t.mp_max * 0.16))
+	elif int(t.member) == 2:
+		mp_gain = maxi(4, int(t.mp_max * 0.08))
+		sp_gain = maxi(6, int(t.sp_max * 0.10))
+	else:
+		sp_gain = maxi(6, int(t.sp_max * 0.08))
+	if mp_gain > 0:
+		t.mp = mini(int(t.mp_max), int(t.mp) + mp_gain)
+		bt.hud.pop(t, "mp", mp_gain)
+	if sp_gain > 0:
+		t.sp = mini(int(t.sp_max), int(t.sp) + sp_gain)
+		bt.hud.pop(t, "sp", sp_gain)
+	var sub := "蓄劲 +%d" % j_gain
+	if mp_gain > 0:
+		sub += "  ·  灵力 +%d" % mp_gain
+	elif sp_gain > 0:
+		sub += "  ·  体力 +%d" % sp_gain
+	add_banner("格  挡", sub, GOLD_BRIGHT, 0.85, false)
+
+
+func _on_dodge_success(t, perfect: bool) -> void:
+	game.play_sound(516)
+	_sidestep_visual(t, 82.0, 0.24)
+	var sp := _unit_screen(t)
+	bursts.append({"pos": sp, "col": CYAN_DODGE if not perfect else GOLD, "t": 0.0, "dur": 0.34, "parry": false})
+	if perfect:
+		var j_gain := 12 if int(t.member) == 1 else (8 if int(t.member) == 2 else 6)
+		t.juji = mini(100, int(t.juji) + j_gain)
+		var sub := "蓄劲 +%d" % j_gain
+		if int(t.member) == 3:
+			var mg := maxi(5, int(t.mp_max * 0.08))
+			t.mp = mini(int(t.mp_max), int(t.mp) + mg)
+			bt.hud.pop(t, "mp", mg)
+			sub += "  ·  灵力 +%d" % mg
+		add_banner("极  闪", sub, CYAN_DODGE, 0.72, false)
+	else:
+		add_banner("闪  避", "身法避开", PAPER, 0.58, false)
+
+
+func _sidestep_visual(u, dist: float, dur: float) -> void:
+	if u == null or u.actor == null:
+		return
+	var a = u.actor
+	var side := -1.0 if int(u.member) == 3 else 1.0
+	var home_w: Vector3 = bt.to_world(u.home)
+	var off_w := home_w + Vector3(side * dist * 0.01, 0.0, -0.35)
+	var tw: Tween = bt.create_tween()
+	tw.tween_property(a, "global_position", off_w, dur * 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(a, "global_position", home_w, dur * 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+
+
+## 结束本轮防守, 返回 {kind: "parry"|"jump", units: [...]} (整段全格挡触发破招反击; 腾跃成功触发凌空反劈)
+func end_defense() -> Dictionary:
+	var out := {"kind": "", "units": []}
+	if def_active and def_attacker != null and not def_attacker.dead and not def_attacker.absent:
+		if def_is_jump:
+			for t in def_targets:
+				if int(jump_hits.get(t, 0)) > 0 and int(took_hits.get(t, 0)) == 0 and _unit_controllable(t):
+					out.kind = "jump"
+					(out.units as Array).append(t)
+					break   # 全体同跃由领衔一人发动凌空反劈, 节奏紧凑不拖沓
+		else:
+			for t in def_targets:
+				if int(parry_hits.get(t, 0)) > 0 and int(took_hits.get(t, 0)) == 0 and _unit_controllable(t):
+					out.kind = "parry"
+					(out.units as Array).append(t)
+	def_active = false
+	def_is_jump = false
+	warnings.clear()
+	return out
+
+
+func begin_counter(u, att, is_jump := false) -> void:
+	_in_counter = true
+	_counter_is_jump = is_jump
+	game.play_sound(553)
+	hitstop(0.075, true)
+	if is_jump:
+		var jp := 170 if int(u.member) == 2 else 155
+		add_banner("凌 空 反 劈", "%s 腾跃反击 · 威力 %d%%" % [u.name, jp], GOLD_BRIGHT, 1.05, true)
+		if att and not att.dead:
+			att.knock = int(att.knock) + 320
+	else:
+		var mult_pct := 165 if int(u.member) == 2 else 145
+		add_banner("破 招 反 击", "%s 乘势反打 · 威力 %d%%" % [u.name, mult_pct], VERMILION, 1.05, true)
+		if att and not att.dead:
+			att.knock = int(att.knock) + 280   # 强力击退行动条 (可直接打断吟咒)
+
+
+func end_counter() -> void:
+	_in_counter = false
+	_counter_is_jump = false
+
+
+func add_banner(text: String, sub: String, col: Color, dur := 0.85, big := false) -> void:
+	banners.append({"text": text, "sub": sub, "col": col, "t": 0.0, "dur": dur, "big": big})
+
+
+func _unit_screen(u) -> Vector2:
+	if u and u.actor and bt.has_method("screen_pos"):
+		return bt.screen_pos(u.actor.global_position + Vector3(0.0, 1.1, 0.0))
+	return Vector2(400.0, 320.0)
+
+
+# ---------------- 古风视觉渲染 (由 BattleHudE33 调用) ----------------
+
+func _diamond(c: Control, ctr: Vector2, r: float, fill: Color, border: Color, bw := 1.8) -> void:
+	var pts := PackedVector2Array([
+		ctr + Vector2(0, -r), ctr + Vector2(r, 0), ctr + Vector2(0, r), ctr + Vector2(-r, 0)
+	])
+	if fill.a > 0.01:
+		c.draw_colored_polygon(pts, fill)
+	if bw > 0.0 and border.a > 0.01:
+		c.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), border, bw, true)
+
+
+func _str(c: Control, s: String, pos: Vector2, size: int, col: Color, center := true, menu_font := true) -> void:
+	var f: Font = game.font_menu if menu_font and game.font_menu else game.font_body
+	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var x := pos.x - (w * 0.5 if center else 0.0)
+	var y := pos.y + size * 0.85
+	c.draw_string_outline(f, Vector2(x, y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0.04, 0.03, 0.02, 0.92 * col.a))
+	c.draw_string(f, Vector2(x, y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+func draw(c: Control) -> void:
+	_draw_warnings(c)
+	_draw_bursts(c)
+	if qte_active:
+		_draw_qte(c)
+	if def_active:
+		_draw_def_prompt(c)
+	_draw_banners(c)
+
+
+func _draw_qte(c: Control) -> void:
+	var ctr := Vector2(400.0, 350.0)
+	var inner_r := 32.0
+	# 背景深墨光晕 + 内古铜靶环
+	_diamond(c, ctr, inner_r + 6.0, Color(0.04, 0.03, 0.02, 0.55), GOLD_DIM, 1.2)
+	_diamond(c, ctr, inner_r, Color(0.08, 0.06, 0.04, 0.78), GOLD, 2.4)
+	if not qte_resolved:
+		var ratio := clampf(1.0 - qte_t / maxf(qte_target, 0.01), -0.35, 1.0)
+		var outer_r := inner_r + maxf(ratio, -0.25) * 76.0
+		var near_hit := absf(qte_t - qte_target) <= 0.095
+		var ring_col := GOLD_BRIGHT if near_hit else Color(0.95, 0.84, 0.55, 0.92)
+		_diamond(c, ctr, maxf(14.0, outer_r), Color(0, 0, 0, 0), ring_col, 3.2 if near_hit else 2.2)
+		# 外环四角旋转金钉
+		for k in 4:
+			var ang := k * PI * 0.5 + qte_t * 2.2
+			var p := ctr + Vector2(cos(ang), sin(ang)) * maxf(16.0, outer_r)
+			_diamond(c, p, 3.5, GOLD_BRIGHT if near_hit else GOLD, Color(0, 0, 0, 0), 0.0)
+		_str(c, "破", ctr - Vector2(0.0, 14.0), 22, GOLD_BRIGHT if near_hit else PAPER)
+		_str(c, "[Space / 左键]", ctr + Vector2(0.0, inner_r + 12.0), 12, BAMBOO, true, false)
+	else:
+		var col := GOLD_BRIGHT if qte_grade == "perfect" else (GOLD if qte_grade == "good" else Color(0.6, 0.55, 0.5, 0.7))
+		var lab := "极" if qte_grade == "perfect" else ("劲" if qte_grade == "good" else "──")
+		_diamond(c, ctr, inner_r + 4.0, Color(col.r, col.g, col.b, 0.25), col, 2.8)
+		_str(c, lab, ctr - Vector2(0.0, 14.0), 24, col)
+
+
+func _draw_def_prompt(c: Control) -> void:
+	var w := 330.0
+	var h := 30.0
+	var rect := Rect2(400.0 - w * 0.5, 396.0, w, h)
+	var skew := 10.0
+	var pts := PackedVector2Array([
+		Vector2(rect.position.x + skew, rect.position.y),
+		Vector2(rect.position.x + w, rect.position.y),
+		Vector2(rect.position.x + w - skew, rect.position.y + h),
+		Vector2(rect.position.x, rect.position.y + h),
+	])
+	c.draw_colored_polygon(pts, INK_DEEP)
+	c.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), GOLD_BRIGHT if def_is_jump else GOLD_DIM, 1.8 if def_is_jump else 1.4, true)
+	var now := _now()
+	if def_is_jump:
+		var j_lit := _action_kind == "jump" and (now - _action_t) <= JUMP_WINDOW
+		_str(c, "[W / Space] 纵身跃起 · 躲避震波并触发反劈", Vector2(400.0, 402.0), 14, GOLD_BRIGHT if j_lit else GOLD, true, false)
+	else:
+		var d_lit := _action_kind == "dodge" and (now - _action_t) <= DODGE_WINDOW
+		var p_lit := _action_kind == "parry" and (now - _action_t) <= PARRY_WINDOW_SHI
+		_str(c, "[Space] 闪避", Vector2(325.0, 402.0), 14, CYAN_DODGE if d_lit else BAMBOO, true, false)
+		c.draw_line(Vector2(400.0, 402.0), Vector2(400.0, 420.0), GOLD_DIM, 1.0)
+		_str(c, "[E / 右键] 格挡", Vector2(478.0, 402.0), 14, GOLD_BRIGHT if p_lit else GOLD, true, false)
+
+
+func _draw_warnings(c: Control) -> void:
+	for w in warnings:
+		var sp := _unit_screen(w.unit)
+		var prog := clampf(float(w.rem) / maxf(float(w.total), 0.1), 0.0, 1.0)
+		var is_j := bool(w.get("jump", false)) or def_is_jump
+		var r := 22.0 + prog * 52.0
+		var hot := float(w.rem) <= 0.16
+		var col := GOLD_BRIGHT if is_j else (VERMILION if hot else GOLD_BRIGHT)
+		_diamond(c, sp, r, Color(col.r, col.g, col.b, 0.18 if (is_j or hot) else 0.06), col, 2.8 if (is_j or hot) else 1.8)
+		if is_j:
+			_str(c, "跃", sp - Vector2(0.0, 14.0), 22, GOLD_BRIGHT, true, true)
+		elif hot:
+			# 精准格挡瞬间: 十字星芒闪光
+			c.draw_line(sp - Vector2(r + 12.0, 0), sp + Vector2(r + 12.0, 0), GOLD_BRIGHT, 2.0, true)
+			c.draw_line(sp - Vector2(0, r + 12.0), sp + Vector2(0, r + 12.0), GOLD_BRIGHT, 2.0, true)
+
+
+func _draw_bursts(c: Control) -> void:
+	for p in bursts:
+		var k := clampf(float(p.t) / maxf(float(p.dur), 0.01), 0.0, 1.0)
+		var a := 1.0 - k
+		var col: Color = p.col
+		var cc := Color(col.r, col.g, col.b, a)
+		var r := 20.0 + k * (96.0 if bool(p.parry) else 64.0)
+		_diamond(c, p.pos, r, Color(col.r, col.g, col.b, a * 0.22), cc, 3.0 * a + 0.6)
+		if bool(p.parry):
+			# 格挡火花四射细线
+			for j in 8:
+				var ang := j * PI * 0.25 + 0.2
+				var dir := Vector2(cos(ang), sin(ang))
+				c.draw_line(p.pos + dir * (r * 0.55), p.pos + dir * (r * 1.25), cc, 2.2 * a, true)
+
+
+func _draw_banners(c: Control) -> void:
+	for b in banners:
+		var k := clampf(float(b.t) / maxf(float(b.dur), 0.01), 0.0, 1.0)
+		var a := minf(1.0, k / 0.06) * (1.0 if k < 0.74 else maxf(0.0, 1.0 - (k - 0.74) / 0.26))
+		var col: Color = b.col
+		var big := bool(b.big)
+		var cy := (232.0 if big else 132.0) - k * 12.0
+		if big:
+			# 破招反击横贯水墨金光带
+			var band_h := 68.0
+			c.draw_rect(Rect2(-200.0, cy - 8.0, 1200.0, band_h), Color(0.04, 0.03, 0.02, 0.82 * a))
+			c.draw_line(Vector2(-200.0, cy - 8.0), Vector2(1000.0, cy - 8.0), Color(GOLD.r, GOLD.g, GOLD.b, a), 2.4)
+			c.draw_line(Vector2(-200.0, cy + band_h - 8.0), Vector2(1000.0, cy + band_h - 8.0), Color(VERMILION.r, VERMILION.g, VERMILION.b, a), 2.4)
+		else:
+			# 格挡 / 极闪 / 破极 精致斜切玄墨金边小横牌 (高对比不发灰)
+			var bw := 240.0
+			var bh := 52.0 if str(b.sub) != "" else 36.0
+			var bx := 400.0 - bw * 0.5
+			var by := cy - 4.0
+			var sk := 12.0
+			var pts := PackedVector2Array([
+				Vector2(bx + sk, by), Vector2(bx + bw, by),
+				Vector2(bx + bw - sk, by + bh), Vector2(bx, by + bh),
+			])
+			c.draw_colored_polygon(pts, Color(0.045, 0.038, 0.032, 0.80 * a))
+			c.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(col.r, col.g, col.b, 0.90 * a), 1.6, true)
+		_str(c, str(b.text), Vector2(400.0, cy), 34 if big else 26, Color(col.r, col.g, col.b, a), true, true)
+		if str(b.sub) != "":
+			_str(c, str(b.sub), Vector2(400.0, cy + (40.0 if big else 30.0)), 13, Color(PAPER.r, PAPER.g, PAPER.b, a * 0.95), true, false)
