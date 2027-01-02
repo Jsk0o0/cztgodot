@@ -237,25 +237,57 @@ func draw_target() -> void:
 			u = es[0]
 	if u == null or u.party:
 		return
-	var w := 250.0
-	var h := 40.0
-	var rect := Rect2(400.0 - w * 0.5, 16.0, w, h)
-	_draw_skew(rect, INK_DEEP, GOLD, 12.0, 1.6)
+	var er = _bt.e33_react
+	var broken: bool = er != null and er.is_broken(u)
+	var brk_pct: float = er.break_pct(u) if er != null else 0.0
+	var w := 264.0
+	var h := 52.0
+	var rect := Rect2(400.0 - w * 0.5, 14.0, w, h)
+	var pulse := 0.65 + 0.35 * absf(sin(hud._t * 6.0)) if broken else 0.0
+	_draw_skew(rect, INK_DEEP, Color(1.0, 0.78, 0.35, 0.9 + 0.1 * pulse) if broken else GOLD, 12.0, 2.0 if broken else 1.6)
 	# 两侧菱形装饰钉
-	_draw_diamond(Vector2(rect.position.x + 12.0, rect.position.y + h * 0.5), 4.5, VERMILION, GOLD, 1.0)
-	_draw_diamond(Vector2(rect.position.x + w - 12.0, rect.position.y + h * 0.5), 4.5, VERMILION, GOLD, 1.0)
-	_str(u.name, Vector2(400.0, rect.position.y + 4.0), 16, PAPER_TEXT, true, Color(0, 0, 0, 0.85), true)
+	_draw_diamond(Vector2(rect.position.x + 12.0, rect.position.y + h * 0.5), 4.5, GOLD if broken else VERMILION, GOLD, 1.0)
+	_draw_diamond(Vector2(rect.position.x + w - 12.0, rect.position.y + h * 0.5), 4.5, GOLD if broken else VERMILION, GOLD, 1.0)
+	var title := u.name + ("  ·  失衡 1.5×" if broken else "")
+	_str(title, Vector2(400.0, rect.position.y + 3.0), 15, Color(1.0, 0.88, 0.45, 1.0) if broken else PAPER_TEXT, true, Color(0, 0, 0, 0.85), true)
 	# 血条
-	var bar_w := 176.0
+	var bar_w := 184.0
 	var bx := 400.0 - bar_w * 0.5
-	var by := rect.position.y + 27.0
+	var by := rect.position.y + 25.0
 	var hp_ratio := clampf(float(u.hp) / float(maxi(u.hp_max, 1)), 0.0, 1.0)
 	_c.draw_rect(Rect2(bx - 1.0, by - 1.0, bar_w + 2.0, 8.0), GOLD_DIM, false, 1.0)
 	_c.draw_rect(Rect2(bx, by, bar_w, 6.0), BAR_BG)
 	_c.draw_rect(Rect2(bx, by, bar_w * hp_ratio, 6.0), HP_FOE)
+	# 破势 (Break / 失衡) 细金条
+	var py := by + 12.0
+	_str("破势", Vector2(bx - 26.0, py - 5.0), 10, GOLD, false, Color(0, 0, 0, 0.7))
+	_c.draw_rect(Rect2(bx - 1.0, py - 1.0, bar_w + 2.0, 6.0), GOLD_DIM, false, 1.0)
+	_c.draw_rect(Rect2(bx, py, bar_w, 4.0), BAR_BG)
+	if broken:
+		_c.draw_rect(Rect2(bx, py, bar_w, 4.0), Color(1.0, 0.52 + 0.35 * pulse, 0.22, 0.98))
+	elif brk_pct > 0.001:
+		_c.draw_rect(Rect2(bx, py, bar_w * brk_pct, 4.0), Color(0.95, 0.76, 0.30, 0.96))
 	# 选目标提示小字
 	if hud.cursor_unit != null:
 		_str("← / → 切换目标 · 确认出手 · 右键返回", Vector2(400.0, rect.position.y + h + 4.0), 12, Color(0.95, 0.88, 0.72, 0.9), true)
+
+
+## 战斗胜利结算顶部的古风「灵动战绩」荣誉条
+func draw_victory_badge(stats: Dictionary) -> void:
+	if stats.is_empty():
+		return
+	var flawless := bool(stats.get("flawless", false))
+	var w := 520.0
+	var h := 44.0
+	var x := 400.0 - w * 0.5
+	var y := 12.0
+	_draw_skew(Rect2(x, y, w, h), INK_DEEP, Color(1.0, 0.86, 0.45, 0.96) if flawless else GOLD, 12.0, 1.8)
+	var head := "灵动战绩 · 无伤绝妙 (经验/金钱 +15%)" if flawless else "灵动战斗 · 本场战绩"
+	_str(head, Vector2(400.0, y + 3.0), 14, Color(1.0, 0.88, 0.50, 1.0) if flawless else GOLD, true, Color(0, 0, 0, 0.85), true)
+	var detail := "格挡 %d  ·  腾跃 %d  ·  破势 %d  ·  合击 %d  ·  QTE 完美 %d%%" % [
+		int(stats.get("parry", 0)), int(stats.get("jump", 0)), int(stats.get("breaks", 0)),
+		int(stats.get("synergy", 0)), int(stats.get("qte_rate", 0))]
+	_str(detail, Vector2(400.0, y + 23.0), 12, PAPER_TEXT, true, Color(0, 0, 0, 0.75))
 
 
 # ---------------- 33 号古风斜向指令牌 (代替指令环) ----------------

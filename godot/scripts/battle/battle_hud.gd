@@ -1371,7 +1371,7 @@ func results(data: Dictionary) -> void:
 	var rem: Array = cards.map(func(c): return int(c.gain))
 	var cur_exp: Array = cards.map(func(c): return int(c.exp))
 	_result = {"page": "cards", "cards": cards, "panels": panels, "title": ResPanel.new(title_from, title_to, 4.0),
-		"rem": rem, "exp": cur_exp}
+		"rem": rem, "exp": cur_exp, "e33_stats": data.get("e33_stats", {})}
 	var fly := func():
 		for p in panels:
 			p.tick()
@@ -1580,6 +1580,8 @@ func _draw_cards() -> void:
 			_gtext(rows[k][1], Vector2(x, o.y + 20 + 28 * k), GOLD_COL)
 	for t in _result.get("tips", []):   # 法宝升级提示框 (0x466f7d, 画在最上层)
 		Dialog.draw_tip_layout(_c, Dialog.tip_layout(str(t[0]), t[1]))
+	if _e33_on() and not (_result.get("e33_stats", {}) as Dictionary).is_empty():
+		_e33.draw_victory_badge(_result.e33_stats)
 
 
 const LEVELUP_ROWS := [["生命:  ", "hp_max"], ["灵力:  ", "mp_max"], ["体力:  ", "sp_max"], ["攻击力:", "atk"], ["防御力:", "def"],

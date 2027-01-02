@@ -21,6 +21,21 @@ const JUMP_WINDOW := 0.25      # 跳跃躲避下盘 / 全体震波有效窗口 (
 const INPUT_COOLDOWN := 0.30   # 防连点滥按冷却 (秒)
 const WARN_LEAD := 0.44        # 命中预警提前量 (秒)
 const JUMP_KWS := ["震", "扫", "踏", "裂", "地", "浪", "波", "崩", "冲", "吼"]
+## 五行属性色与名称 (对应 Formula.elem_mod: 0木 1火 2土 3金 4水)
+const ELEM_NAMES := ["木", "火", "土", "金", "水"]
+const ELEM_COLS := [
+	Color(0.28, 0.90, 0.56, 1.0),   # 木 · 翡翠青
+	Color(0.98, 0.30, 0.16, 1.0),   # 火 · 朱砂焰
+	Color(0.94, 0.72, 0.24, 1.0),   # 土 · 玄琥珀
+	Color(1.00, 0.88, 0.44, 1.0),   # 金 · 赤鎏金
+	Color(0.32, 0.78, 1.00, 1.0),   # 水 · 碧沧蓝
+]
+## 手柄虚拟键码 (与 Pad.* 对齐, 避免 RefCounted 预编译依赖 Autoload)
+const PAD_Y := KEY_F13
+const PAD_LB := KEY_F14
+const PAD_RB := KEY_F15
+const PAD_X := KEY_F16
+const PAD_A := KEY_F18
 
 var bt: Node
 var game: Node
@@ -46,13 +61,31 @@ var _qte_custom_tip := ""
 var _qte_custom_title := ""
 var _qte_tween: Tween = null
 
-# ---- 连招派生 / 全队气势合击 / 协同反击状态 ----
+# ---- 连招派生 / 全队气势合击 / 协同反击 / 破势失衡状态 ----
 var synergy := 25.0            # 全队合击气势 (0~100, 满 100 可在主菜单 [5] 发动双人/三人合击技)
 var _in_followup := false
+var _in_melee_combo := false   # 贴身连招中 (QTE 锚定当前近身坐标, 不拉回原位)
 var _followup_mult := 1.0
 var _in_synergy := false
 var _synergy_mult := 1.0
 var _coop_bonus := 0.0
+var _qte_elem_adv := {}        # {adv, idx, name, col} 五行克制信息
+var break_val := {}            # BattleUnit -> float (0..100 破势值)
+var broken_turns := {}         # BattleUnit -> int (失衡剩余跳过回合数, 期间承受 1.5× 伤害)
+var parry_streak := 0          # 当前轮连续完美格挡次数 (音阶逐段递增)
+var _hurt_t := 0.0
+var _hurt_dur := 0.0
+var _guide_left := 0.0         # 首战水墨操作提示卡剩余秒数
+
+# ---- 本场灵动战斗战绩统计 (用于结算界面展示与无伤奖励) ----
+var stat_qte_total := 0
+var stat_qte_perf := 0
+var stat_parry := 0
+var stat_dodge := 0
+var stat_jump := 0
+var stat_breaks := 0
+var stat_synergy := 0
+var stat_damage_taken := 0
 
 # ---- 敌方攻击即时防反状态 ----
 var def_active := false
@@ -137,6 +170,129 @@ func synergy_ready() -> bool:
 
 func consume_synergy() -> void:
 	synergy = 0.0
+	stat_synergy += 1
+
+
+# ---------------- 破势 (Break / 失衡) 与五行克制系统 ----------------
+
+func break_pct(u) -> float:
+	if u == null:
+		return 0.0
+	return clampf(float(break_val.get(u, 0.0)) / 100.0, 0.0, 1.0)
+
+
+func is_broken(u) -> bool:
+	return u != null and int(broken_turns.get(u, 0)) > 0
+
+
+## 给敌方叠加破势值; 满 100 触发「破势 · 失衡」(清空行动条、打断吟咒、下回合眩晕且承伤 1.5×)
+func add_break(t, amt: float) -> void:
+	if t == null or t.party or t.dead or t.absent or amt <= 0.0:
+		return
+	if is_broken(t):
+		return
+	var nv := clampf(float(break_val.get(t, 0.0)) + amt, 0.0, 100.0)
+	break_val[t] = nv
+	if nv >= 100.0:
+		break_val[t] = 0.0
+		broken_turns[t] = 1
+		t.gauge = 0
+		t.knock = int(t.knock) + 500
+		if t.chanting:
+			t.chanting = false
+			t.chant_fx = 0
+		stat_breaks += 1
+		add_synergy(18.0)
+		var sp := _unit_screen(t)
+		game.play_sound(553, 0.85)
+		hitstop(0.085, true)
+		bursts.append({"pos": sp, "col": GOLD_BRIGHT, "t": 0.0, "dur": 0.52, "parry": true})
+		spawn_sparks(sp, GOLD_BRIGHT, 42, 620.0)
+		spawn_slash(sp, -0.45, 420.0, GOLD_BRIGHT, 0.42, 20.0)
+		spawn_slash(sp, 0.45, 420.0, VERMILION, 0.40, 16.0)
+		trigger_speedlines(GOLD_BRIGHT, 0.65, 1.35)
+		trigger_flash(Color(1.0, 0.88, 0.45, 0.28), 0.22)
+		zoom_punch(1.8, -3.0)
+		add_banner("破 势 · 失 衡", "%s 防势崩溃 · 晕眩并承受 1.5 倍伤害！" % t.name, GOLD_BRIGHT, 1.15, true)
+
+
+## 敌方回合开始前检查是否处于失衡晕眩; 若是则跳过本回合并恢复
+func consume_broken_turn(u) -> bool:
+	if u == null or u.party or int(broken_turns.get(u, 0)) <= 0:
+		return false
+	broken_turns[u] = int(broken_turns[u]) - 1
+	if int(broken_turns[u]) <= 0:
+		broken_turns.erase(u)
+	u.gauge = 0
+	if u.actor and u.actor.has_pose(25):
+		u.actor.play(25)
+	var sp := _unit_screen(u)
+	bursts.append({"pos": sp, "col": GOLD, "t": 0.0, "dur": 0.35, "parry": false})
+	add_banner("失 衡 晕 眩", "%s 无法行动！" % u.name, GOLD, 0.85, false)
+	return true
+
+
+## 检测本次我方招式是否对任一目标触发《苍之涛》五行相克 (Formula.elem_mod > 0)
+func detect_elem_advantage(att, rec: Dictionary, targets: Array) -> Dictionary:
+	var ae: Array = rec.get("elem", [])
+	if bool(rec.get("_normal", false)) and att != null and att.has_method("attack_elem"):
+		ae = att.attack_elem()
+	if ae.size() < 5:
+		return {"adv": false}
+	var eidx := -1
+	for i in 5:
+		if int(ae[i]) > 0:
+			eidx = i
+			break
+	if eidx < 0:
+		return {"adv": false}
+	for t in targets:
+		if t == null or t.party or t.dead or t.absent:
+			continue
+		var de: Array = t.defense_elem()
+		if de.size() >= 5 and int(de[(eidx + 2) % 5]) > 0:
+			return {"adv": true, "idx": eidx, "name": ELEM_NAMES[eidx], "col": ELEM_COLS[eidx]}
+	return {"adv": false}
+
+
+## 我方吃伤时的暗红水墨边缘反差反馈 (与完美格挡金光形成鲜明对比)
+func on_party_hurt(t, dmg: int) -> void:
+	if t == null or not t.party or t.summon or dmg <= 0:
+		return
+	stat_damage_taken += dmg
+	parry_streak = 0
+	_hurt_t = 0.0
+	_hurt_dur = 0.36
+	if bt and bt.cam:
+		bt.cam.shake(true)
+		_shake_left = maxf(_shake_left, 0.14)
+
+
+## 首战水墨操作提示卡 (每局游戏首次进入灵动战斗时轻量显示 5.5 秒, 任意按键可关闭, 不阻塞测试与自动战斗)
+func maybe_show_guide() -> void:
+	if game == null or bool(game.get("_e33_guide_shown")) or bt == null or bt.auto_pick() or bool(game.get("demo")):
+		return
+	if _args().has("--no-e33-guide"):
+		return
+	game.set("_e33_guide_shown", true)
+	_guide_left = 5.5
+
+
+func battle_summary() -> Dictionary:
+	var rate := 0 if stat_qte_total <= 0 else int(roundf(float(stat_qte_perf) * 100.0 / float(stat_qte_total)))
+	var flawless := stat_damage_taken == 0 and (stat_parry + stat_jump + stat_dodge) > 0
+	return {
+		"qte_total": stat_qte_total,
+		"qte_perf": stat_qte_perf,
+		"qte_rate": rate,
+		"parry": stat_parry,
+		"dodge": stat_dodge,
+		"jump": stat_jump,
+		"breaks": stat_breaks,
+		"synergy": stat_synergy,
+		"damage_taken": stat_damage_taken,
+		"flawless": flawless,
+	}
 
 
 # ---------------- 每帧更新 (顿帧 / 冷却 / 预警 / 视觉特效) ----------------
@@ -166,6 +322,12 @@ func tick(delta: float) -> void:
 		_speed_t += real_dt
 		if _speed_t >= _speed_dur:
 			_speed_dur = 0.0
+	if _hurt_dur > 0.0:
+		_hurt_t += real_dt
+		if _hurt_t >= _hurt_dur:
+			_hurt_dur = 0.0
+	if _guide_left > 0.0:
+		_guide_left = maxf(0.0, _guide_left - real_dt)
 	# 更新预警倒计时
 	for w in warnings:
 		w.rem = float(w.rem) - delta
@@ -265,6 +427,9 @@ func cleanup() -> void:
 	_letterbox = 0.0
 	_flash_dur = 0.0
 	_speed_dur = 0.0
+	_hurt_dur = 0.0
+	_guide_left = 0.0
+	_in_melee_combo = false
 	qte_active = false
 	def_active = false
 	warnings.clear()
@@ -306,7 +471,8 @@ func _qte_pose_hit(u, is_perfect: bool, is_heal := false) -> void:
 	var a = u.actor
 	if _qte_tween != null and _qte_tween.is_valid():
 		_qte_tween.kill()
-	var home_w: Vector3 = bt.to_world(u.home)
+	# 贴身连招时锚定当前近身站位, 避免瞬移回后排原点
+	var base_w: Vector3 = a.global_position if _in_melee_combo else bt.to_world(u.home)
 	var fwd := Vector3(0.0, 0.24 if is_perfect else 0.10, 0.34 if not is_heal else 0.0)
 	if int(u.member) == 1:
 		fwd = Vector3(0.0, 0.32 if is_perfect else 0.14, 0.42 if not is_heal else 0.0)
@@ -315,8 +481,8 @@ func _qte_pose_hit(u, is_perfect: bool, is_heal := false) -> void:
 		if u.figure and is_instance_valid(u.figure) and u.figure.has_pose(21):
 			u.figure.play(21)
 	_qte_tween = bt.create_tween()
-	_qte_tween.tween_property(a, "global_position", home_w + fwd, 0.075).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_qte_tween.tween_property(a, "global_position", home_w, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_qte_tween.tween_property(a, "global_position", base_w + fwd, 0.075).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_qte_tween.tween_property(a, "global_position", base_w, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 
 
 ## QTE 结束前精准复位, 保证随后 AtkRunner 冲刺/位移轨迹与原版分毫不差
@@ -324,16 +490,18 @@ func _qte_pose_end(u) -> void:
 	if _qte_tween != null and _qte_tween.is_valid():
 		_qte_tween.kill()
 	_qte_tween = null
-	if u != null and u.actor != null:
+	if u != null and u.actor != null and not _in_melee_combo:
 		u.actor.global_position = bt.to_world(u.home)
 
 
-# ---------------- 输入处理 (由 BattleHud._input 转发) ----------------
+# ---------------- 输入处理 (由 BattleHud._input 转发; 完整支持键鼠 + 手柄) ----------------
 
 func handle_input(e: InputEvent) -> bool:
+	if _guide_left > 0.0 and ((e is InputEventKey and e.pressed and not e.echo) or (e is InputEventMouseButton and e.pressed)):
+		_guide_left = 0.0   # 任意输入立即收起提示卡, 不吃掉本次操作
 	if qte_active and not qte_resolved:
 		var hit_qte := false
-		if e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_J]:
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_J, PAD_A]:
 			hit_qte = true
 		elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			hit_qte = true
@@ -342,11 +510,11 @@ func handle_input(e: InputEvent) -> bool:
 			return true
 	if def_active:
 		if e is InputEventKey and e.pressed and not e.echo:
-			if def_is_jump and e.keycode in [KEY_W, KEY_UP, KEY_SPACE]:
+			if def_is_jump and e.keycode in [KEY_W, KEY_UP, KEY_SPACE, PAD_Y, PAD_A]:
 				return trigger_input("jump")
-			if not def_is_jump and e.keycode == KEY_SPACE:
+			if not def_is_jump and e.keycode in [KEY_SPACE, PAD_LB, PAD_X]:
 				return trigger_input("dodge")
-			if not def_is_jump and e.keycode in [KEY_E, KEY_SHIFT]:
+			if not def_is_jump and e.keycode in [KEY_E, KEY_SHIFT, PAD_RB]:
 				return trigger_input("parry")
 		elif not def_is_jump and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
 			return trigger_input("parry")
@@ -419,18 +587,21 @@ func _refund_cost(u, rec: Dictionary, pct: float) -> String:
 	return " ".join(parts)
 
 
-func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
+func run_action_qte(u, rec: Dictionary, is_heal := false, targets: Array = []) -> void:
 	qte_mult = 1.0
 	qte_heal_mult = 1.0
 	_qte_last_perfect = false
 	_qte_custom_glyph = ""
 	_qte_custom_tip = ""
 	_qte_custom_title = ""
+	_qte_elem_adv = {}
 	if _in_counter or _in_followup or _in_synergy or u == null or not u.party or u.summon or bt.auto_pick():
 		return
 	# 回复/辅助只给技能 (kind==3) 弹 QTE, 吃普通草药不打扰
 	if is_heal and int(rec.get("kind", 0)) != 3:
 		return
+	if not is_heal and not targets.is_empty():
+		_qte_elem_adv = detect_elem_advantage(u, rec, targets)
 	qte_mode = "heal" if is_heal else "atk"
 	qte_beats = _qte_plan(rec, is_heal)
 	qte_results = []
@@ -462,13 +633,15 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 					_qte_pressed = true
 				if _qte_pressed:
 					_qte_pressed = false
+					stat_qte_total += 1
 					var diff := absf(qte_t - qte_target)
 					if diff <= 0.085 * scale:
 						qte_grade = "perfect"
 						perfect_cnt += 1
-						game.play_sound(553 if not is_heal else 521)
+						stat_qte_perf += 1
+						game.play_sound(553 if not is_heal else 521, 1.0 + float(b) * 0.08)
 						_qte_pose_hit(u, true, is_heal)
-						var pcol := JADE_BRIGHT if is_heal else GOLD_BRIGHT
+						var pcol: Color = JADE_BRIGHT if is_heal else (_qte_elem_adv.col if bool(_qte_elem_adv.get("adv", false)) else GOLD_BRIGHT)
 						bursts.append({"pos": Vector2(400.0, 350.0), "col": pcol, "t": 0.0, "dur": 0.36, "parry": true})
 						spawn_sparks(Vector2(400.0, 350.0), pcol, 26, 520.0)
 						spawn_slash(Vector2(400.0, 350.0), -0.45 + b * 0.62, 310.0, pcol, 0.34, 15.0)
@@ -489,6 +662,7 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 					qte_resolved = true
 					qte_resolve_t = 0.0
 				elif qte_t >= qte_dur:
+					stat_qte_total += 1
 					qte_grade = "miss"
 					qte_results[b] = "miss"
 					qte_resolved = true
@@ -518,12 +692,15 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 		return
 	var all_perf := perfect_cnt == qte_beats
 	_qte_last_perfect = all_perf
+	var has_elem := bool(_qte_elem_adv.get("adv", false))
+	var elem_tag := "  ·  %s行破阵!" % str(_qte_elem_adv.get("name", "")) if has_elem else ""
+	var elem_col: Color = _qte_elem_adv.col if has_elem else GOLD_BRIGHT
 	if qte_beats == 1:
 		if perfect_cnt == 1:
 			qte_mult = 1.35
 			u.juji = mini(100, int(u.juji) + 12)
 			add_synergy(12.0)
-			add_banner("破 · 极", "威力 135%  ·  蓄劲 +12", GOLD_BRIGHT, 0.75, false)
+			add_banner("破 · 极", "威力 135%  ·  蓄劲 +12" + elem_tag, elem_col, 0.78, false)
 			hitstop(0.045, true)
 		elif good_cnt == 1:
 			qte_mult = 1.15
@@ -536,8 +713,8 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 			u.juji = mini(100, int(u.juji) + 16)
 			add_synergy(18.0)
 			var rf2 := _refund_cost(u, rec, 0.15)
-			var sub2 := "威力 145%  ·  蓄劲 +16" + ("  ·  " + rf2 if rf2 != "" else "")
-			add_banner("二连 · 破极", sub2, GOLD_BRIGHT, 0.85, false)
+			var sub2 := "威力 145%  ·  蓄劲 +16" + ("  ·  " + rf2 if rf2 != "" else "") + elem_tag
+			add_banner("二连 · 破极", sub2, elem_col, 0.85, false)
 			hitstop(0.052, true)
 		elif perfect_cnt + good_cnt > 0:
 			qte_mult = 1.0 + perfect_cnt * 0.18 + good_cnt * 0.09
@@ -551,8 +728,8 @@ func run_action_qte(u, rec: Dictionary, is_heal := false) -> void:
 			u.juji = mini(100, int(u.juji) + 22)
 			add_synergy(24.0)
 			var rf3 := _refund_cost(u, rec, 0.20)
-			var sub3 := "威力 160%  ·  蓄劲 +22" + ("  ·  " + rf3 if rf3 != "" else "")
-			add_banner("三连 · 破极", sub3, GOLD_BRIGHT, 0.92, false)
+			var sub3 := "威力 160%  ·  蓄劲 +22" + ("  ·  " + rf3 if rf3 != "" else "") + elem_tag
+			add_banner("三连 · 破极", sub3, elem_col, 0.92, false)
 			hitstop(0.060, true)
 		elif perfect_cnt + good_cnt > 0:
 			qte_mult = 1.0 + perfect_cnt * 0.16 + good_cnt * 0.08
@@ -596,10 +773,12 @@ func run_followup_qte(u, stage: int) -> String:
 				_qte_pressed = true
 			if _qte_pressed:
 				_qte_pressed = false
+				stat_qte_total += 1
 				var diff := absf(qte_t - qte_target)
 				if diff <= 0.088 * scale:
 					qte_grade = "perfect"
-					game.play_sound(553)
+					stat_qte_perf += 1
+					game.play_sound(553, 1.0 + float(stage) * 0.10)
 					_qte_pose_hit(u, true, false)
 					var fcol := VERMILION if is_fin else GOLD_BRIGHT
 					bursts.append({"pos": Vector2(400.0, 350.0), "col": fcol, "t": 0.0, "dur": 0.40, "parry": true})
@@ -622,6 +801,7 @@ func run_followup_qte(u, stage: int) -> String:
 				qte_resolved = true
 				qte_resolve_t = 0.0
 			elif qte_t >= qte_dur:
+				stat_qte_total += 1
 				qte_grade = "miss"
 				qte_results[0] = "miss"
 				qte_resolved = true
@@ -704,10 +884,12 @@ func run_synergy_beat(u, title: String, glyph: String, step_idx: int, total_step
 				_qte_pressed = true
 			if _qte_pressed:
 				_qte_pressed = false
+				stat_qte_total += 1
 				var diff := absf(qte_t - qte_target)
 				if diff <= 0.095 * scale:
 					qte_grade = "perfect"
-					game.play_sound(553 if not is_heal else 521)
+					stat_qte_perf += 1
+					game.play_sound(553 if not is_heal else 521, 1.0 + float(step_idx) * 0.09)
 					_qte_pose_hit(u, true, is_heal)
 					var scol := JADE_BRIGHT if is_heal else VERMILION
 					bursts.append({"pos": Vector2(400.0, 350.0), "col": scol, "t": 0.0, "dur": 0.42, "parry": true})
@@ -728,6 +910,7 @@ func run_synergy_beat(u, title: String, glyph: String, step_idx: int, total_step
 				qte_resolved = true
 				qte_resolve_t = 0.0
 			elif qte_t >= qte_dur:
+				stat_qte_total += 1
 				qte_grade = "miss"
 				qte_results[step_idx] = "miss"
 				qte_resolved = true
@@ -773,9 +956,29 @@ func consume_heal_mult(att) -> float:
 	return 1.0
 
 
+## 计算本次我方命中敌方时叠加的破势值 (完美 QTE / 绝杀 / 反击 / 合击 / 五行克制 均有大幅加成)
+func calc_break_gain(att, t, rec: Dictionary) -> float:
+	if att == null or not att.party or t == null or t.party:
+		return 0.0
+	var gain := 10.0
+	if _in_synergy:
+		gain = 36.0
+	elif _in_counter:
+		gain = 48.0 if _coop_bonus > 0.0 else 34.0
+	elif _in_followup:
+		gain = 36.0 if _followup_mult >= 1.2 else 22.0
+	elif _qte_last_perfect:
+		gain = 20.0 + float(qte_beats) * 7.0
+	var ea := detect_elem_advantage(att, rec, [t])
+	if bool(ea.get("adv", false)):
+		gain *= 2.0
+	return gain
+
+
 func reset_attack_mult() -> void:
 	qte_mult = 1.0
 	qte_heal_mult = 1.0
+	_qte_elem_adv = {}
 
 
 # ---------------- 敌方攻击即时防御 (闪避 / 格挡 / 预警) ----------------
@@ -805,6 +1008,7 @@ func begin_defense(att, targets: Array, rec: Dictionary = {}) -> void:
 	_action_kind = ""
 	_action_t = -10.0
 	_action_cd = 0.0
+	parry_streak = 0
 	if _in_counter or att == null or att.party or bt.auto_pick():
 		return
 	for t in targets:
@@ -875,6 +1079,7 @@ func try_defend(att, t, rec: Dictionary) -> bool:
 
 
 func _on_jump_success(t) -> void:
+	stat_jump += 1
 	game.play_sound(516)
 	_jump_visual(t, 1.45, 0.42)
 	var sp := _unit_screen(t)
@@ -906,18 +1111,24 @@ func _jump_visual(u, height: float, dur: float) -> void:
 
 
 func _on_parry_success(t) -> void:
-	game.play_sound(553)   # 清脆剑刃相击「铿！」
+	parry_streak += 1
+	stat_parry += 1
+	var pitch := 1.0 + minf(float(parry_streak - 1), 5.0) * 0.09
+	game.play_sound(553, pitch)   # 清脆剑刃相击「铿！」, 连弹音阶逐段升高
 	if t.actor and t.actor.has_pose(24):
 		t.actor.play(24)
 	hitstop(0.065, true)
 	var sp := _unit_screen(t)
 	bursts.append({"pos": sp, "col": GOLD_BRIGHT, "t": 0.0, "dur": 0.48, "parry": true})
-	spawn_sparks(sp, GOLD_BRIGHT, 38, 600.0)
-	spawn_slash(sp, -0.58, 320.0, GOLD_BRIGHT, 0.36, 16.0)
+	spawn_sparks(sp, GOLD_BRIGHT, 34 + mini(parry_streak, 4) * 6, 600.0)
+	spawn_slash(sp, -0.58 + float(parry_streak % 2) * 1.1, 320.0, GOLD_BRIGHT, 0.36, 16.0)
 	spawn_slash(sp, 0.58, 260.0, PAPER, 0.30, 10.0)
-	trigger_speedlines(GOLD_BRIGHT, 0.46, 1.15)
+	trigger_speedlines(GOLD_BRIGHT, 0.46, 1.15 + float(parry_streak - 1) * 0.15)
 	trigger_flash(Color(1.0, 0.92, 0.65, 0.28), 0.18)
-	zoom_punch(1.8, 3.0)
+	zoom_punch(1.6 + minf(float(parry_streak - 1), 4.0) * 0.35, 3.0 if parry_streak % 2 == 1 else -3.0)
+	# 格挡瞬间也会直接震荡敌方架势 (+18 破势)
+	if def_attacker and not def_attacker.dead:
+		add_break(def_attacker, 18.0)
 	# 三主角差异化资源回报
 	var j_gain := 24 if int(t.member) == 1 else (18 if int(t.member) == 2 else 14)
 	t.juji = mini(100, int(t.juji) + j_gain)
@@ -942,10 +1153,12 @@ func _on_parry_success(t) -> void:
 		sub += "  ·  灵力 +%d" % mp_gain
 	elif sp_gain > 0:
 		sub += "  ·  体力 +%d" % sp_gain
-	add_banner("格  挡", sub, GOLD_BRIGHT, 0.85, false)
+	var title := "格  挡" if parry_streak == 1 else ("连 挡 ×%d" % parry_streak if parry_streak <= 3 else "神 挡 ×%d" % parry_streak)
+	add_banner(title, sub, GOLD_BRIGHT, 0.85, false)
 
 
 func _on_dodge_success(t, perfect: bool) -> void:
+	stat_dodge += 1
 	game.play_sound(516)
 	_sidestep_visual(t, 82.0, 0.24)
 	var sp := _unit_screen(t)
@@ -1112,7 +1325,50 @@ func draw(c: Control) -> void:
 		_draw_def_prompt(c)
 	_draw_cutins(c)
 	_draw_banners(c)
+	_draw_guide_card(c)
+	_draw_hurt_vignette(c)
 	_draw_flash(c)
+
+
+## 吃伤时的暗红水墨四边反差闪光 (中间完全透亮, 仅四边暗红震慑)
+func _draw_hurt_vignette(c: Control) -> void:
+	if _hurt_dur <= 0.0:
+		return
+	var k := clampf(_hurt_t / _hurt_dur, 0.0, 1.0)
+	var a := 0.48 * pow(1.0 - k, 1.4)
+	if a <= 0.01:
+		return
+	var rx := float(game.ui_dx())
+	var x0 := -rx
+	var vw := 800.0 + rx * 2.0
+	for i in 4:
+		var band := 16.0
+		var ba := a * (1.0 - float(i) / 4.0)
+		var col := Color(0.68, 0.08, 0.06, ba)
+		c.draw_rect(Rect2(x0, i * band, vw, band), col)
+		c.draw_rect(Rect2(x0, 600.0 - (i + 1) * band, vw, band), col)
+		c.draw_rect(Rect2(x0 + i * band, 0.0, band, 600.0), col)
+		c.draw_rect(Rect2(x0 + vw - (i + 1) * band, 0.0, band, 600.0), col)
+
+
+## 首战水墨操作提示卡 (首次开启灵动战斗时顶中浮现, 任意键或 5.5 秒后淡出)
+func _draw_guide_card(c: Control) -> void:
+	if _guide_left <= 0.0:
+		return
+	var a := minf(1.0, _guide_left / 0.6)
+	var w := 520.0
+	var h := 44.0
+	var x := 400.0 - w * 0.5
+	var y := 68.0
+	var sk := 12.0
+	var pts := PackedVector2Array([
+		Vector2(x + sk, y), Vector2(x + w, y),
+		Vector2(x + w - sk, y + h), Vector2(x, y + h),
+	])
+	c.draw_colored_polygon(pts, Color(0.045, 0.036, 0.030, 0.88 * a))
+	c.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(GOLD.r, GOLD.g, GOLD.b, 0.92 * a), 1.6, true)
+	_str(c, "灵动战斗 · 操作速览", Vector2(400.0, y + 3.0), 13, Color(GOLD_BRIGHT.r, GOLD_BRIGHT.g, GOLD_BRIGHT.b, a), true, true)
+	_str(c, "[1-5] 选招/合击  ·  [Space/左键/A] QTE与闪避  ·  [E/右键/RB] 格挡  ·  [W/Y] 跳跃", Vector2(400.0, y + 23.0), 11, Color(PAPER.r, PAPER.g, PAPER.b, 0.95 * a), true, false)
 
 
 func _draw_letterbox(c: Control) -> void:

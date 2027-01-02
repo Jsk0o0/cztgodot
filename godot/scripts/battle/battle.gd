@@ -3257,12 +3257,14 @@ func _pay(u: BattleUnit, r: Dictionary) -> void:
 # ---------------- 执行动作 ----------------
 
 ## 普通攻击: 先判暴击 (状态 0x28 → 用 0x3EE 的演出, 我方 ×2/×3, 怪物 ×2)
-func _do_attack(u: BattleUnit, ts: Array, force_crit := false, must_hit := false) -> void:
+func _do_attack(u: BattleUnit, ts: Array, force_crit := false, must_hit := false, extra := {}) -> void:
 	_combo_mark()
 	var crit := force_crit or Formula.roll_crit(u)
 	_force_hit = must_hit
 	var rec: Dictionary = u.weapon.duplicate()
 	rec["_normal"] = true
+	for ek in extra:
+		rec[ek] = extra[ek]
 	# 法宝「鬼鸡爪子」(5203, 被动): 普攻打全体, 伤害按修练参数缩放 (0x43a3a2)
 	if u.party and _artifacts(u).has(5203):
 		ts = alive(false)
@@ -3438,6 +3440,83 @@ func _e33_qte_cam(u: BattleUnit) -> void:
 	cam.roll_target = -4.0
 
 
+## 贴身连招 QTE 近景对峙机位 (直接推到主角与敌人贴身身侧, 零跑位顿挫!)
+func _e33_melee_qte_cam(u: BattleUnit, ft: BattleUnit) -> void:
+	if not Game.battle_e33() or u == null or ft == null or u.actor == null:
+		return
+	u.actor.face_point(ft.pos())
+	var mid: Vector3 = u.actor.gpos.lerp(ft.pos(), 0.36) + Vector3(0.0, 90.0, 0.0)
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 3)
+		cam.set_speed(ch, 4)
+	cam.set_target(mid)
+	cam.set_angles(11.0, 326.0, 0.0)
+	cam.set_distance(700.0)
+	cam.zoom_kt = 11.0
+	cam.roll_target = -4.0
+
+
+## 护驾协同追击: 桓远之场上有存活护驾时, 主角触发破招反击或绝杀终连后免费扑出补刀!
+func _e33_guard_followup(target: BattleUnit) -> void:
+	var er := _e33_r()
+	if er == null or target == null or target.dead or target.absent or result != "":
+		return
+	var g: BattleUnit = null
+	for cand in _guard_out.values():
+		if cand is BattleUnit and not cand.dead and not cand.absent and cand.actor != null:
+			g = cand
+			break
+	if g == null:
+		return
+	fade_unit(g, false, 0xff)
+	er.add_banner("护 驾 协 击", "%s 乘势扑出追击！" % g.name, er.JADE_BRIGHT, 0.85, false)
+	er.trigger_speedlines(er.JADE_BRIGHT, 0.45, 1.0)
+	er.spawn_sparks(er._unit_screen(g), er.JADE_BRIGHT, 22, 460.0)
+	await get_tree().create_timer(0.18).timeout
+	er.begin_synergy(1.15)
+	await _do_attack(g, [target], false, true)
+	er.end_synergy()
+
+
+## 贴身连招拆解移动步骤: 剥离起手奔赴/收招回位步骤, 实现零停顿原地连斩
+static func _e33_strip_moves(steps: Array, skip_approach: bool, stay_close: bool) -> Dictionary:
+	var out: Array = []
+	var ret: Array = []
+	for i in steps.size():
+		var st = steps[i]
+		if st is Dictionary and str(st.get("t", "")) == "move":
+			var to_s := str(st.get("to", ""))
+			if skip_approach and to_s == "target":
+				continue
+			if stay_close and to_s == "home":
+				ret.append(st)
+				continue
+		out.append(st)
+	return {"steps": out, "ret": ret}
+
+
+func _e33_return_home(u: BattleUnit, ts: Array, ret_steps: Array) -> void:
+	if u == null or u.actor == null or u.dead:
+		return
+	if not ret_steps.is_empty():
+		var rrun := AtkRunner.new()
+		rrun.bt = self
+		rrun.caster = u
+		rrun.targets = ts
+		rrun.settle = false
+		rrun.act = {}
+		rrun.steps = ret_steps
+		add_child(rrun)
+		await rrun.run()
+		rrun.queue_free()
+	else:
+		u.actor.set_game_pos(u.home, false)
+	u.actor.set_facing(180.0 if u.party else 0.0)
+	if u.actor.has_pose(idle_pose()):
+		u.actor.play(idle_pose())
+
+
 func _e33_action_cam() -> void:
 	if not Game.battle_e33():
 		return
@@ -3576,11 +3655,11 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 		if hits_foe and not er._in_counter and not er._in_followup and not er._in_synergy and not auto_pick():
 			_e33_qte_cam(u)
 			did_qte_cam = true
-			await er.run_action_qte(u, rec, false)
+			await er.run_action_qte(u, rec, false, ts)
 		elif hits_ally and not er._in_counter and not er._in_followup and not er._in_synergy and not auto_pick():
 			_e33_qte_cam(u)
 			did_qte_cam = true
-			await er.run_action_qte(u, rec, true)
+			await er.run_action_qte(u, rec, true, ts)
 		elif hits_party:
 			er.begin_defense(u, ts, rec)
 	var a: Dictionary = db.atk.get(str(atk_id), {})
@@ -3596,6 +3675,16 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 			if r < 0:
 				steps = v.steps
 				break
+	# 普攻贴身三连斩: 首段完美 QTE 或二段连招中剥离回位动作, 停在敌前零停顿连斩!
+	var held_return: Array = []
+	var skip_app: bool = bool(rec.get("_e33_skip_approach", false))
+	var stay_cl: bool = bool(rec.get("_e33_stay_close", false))
+	var will_melee_combo: bool = er != null and settle and bool(rec.get("_normal", false)) and u.party and not u.summon \
+		and not er._in_counter and not er._in_followup and not er._in_synergy and er._qte_last_perfect
+	if er and u.party and not u.summon and (skip_app or stay_cl or will_melee_combo):
+		var sp_res := _e33_strip_moves(steps, skip_app, stay_cl or will_melee_combo)
+		steps = sp_res.steps
+		held_return = sp_res.ret
 	# 灵动连招派生 / 反击 / 合击: 自动注入炽金/朱红 3D 残影分身与武器流光拖尾!
 	if er and u.party and not u.summon and (er._in_followup or er._in_counter or er._in_synergy):
 		var hot_fx: bool = er._in_synergy or (er._in_followup and er._followup_mult >= 1.2) or (er._in_counter and er._coop_bonus > 0.0)
@@ -3622,7 +3711,8 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	_before_atk(u)
 	_end_turn_cam()
 	if did_qte_cam or (er != null and (er._in_followup or er._in_counter)):
-		_e33_action_cam()
+		if not skip_app:
+			_e33_action_cam()
 	_saved_cam = {"ft": cam.ft, "angt": cam.angt, "dt": cam.dt, "follow": cam.follow, "off": cam.follow_off, "instant": AtkRunner.sw_cam_instant}
 	await run.run()   # 直接等执行函数 (全是镜头指令的演出会同步跑完, 等信号会错过)
 	run.queue_free()
@@ -3630,31 +3720,41 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 		rest_face(u)
 	aura_fade(u, true, 20)   # 0x44127d: 行动结束 (+0x19cc) 后光环以每帧 20 淡入
 	if er:
-		var can_followup := settle and bool(rec.get("_normal", false)) and u.party and not u.summon \
-			and not er._in_counter and not er._in_followup and not er._in_synergy and er._qte_last_perfect
+		var can_followup := will_melee_combo
 		er.reset_attack_mult()
-		if can_followup and result == "" and not u.dead:
+		if can_followup:
 			var ft: BattleUnit = null
-			for x in ts:
-				if x is BattleUnit and not x.party and not x.dead and not x.absent:
-					ft = x
-					break
+			if result == "" and not u.dead:
+				for x in ts:
+					if x is BattleUnit and not x.party and not x.dead and not x.absent:
+						ft = x
+						break
+			var returned_by_finisher := false
+			var did_finisher := false
 			if ft != null:
-				# 普攻破极 → 拉近特写弹出二段「追」字连招派生 QTE; 二段完美再解锁三段「绝」字绝杀终连!
-				_e33_qte_cam(u)
+				# 贴身零停顿连斩: 保持停在敌前, 近景对峙弹「追」→ 原地二段斩 → 完美再弹「绝」→ 暴击终连后帅气跳回原位!
+				er._in_melee_combo = true
+				_e33_melee_qte_cam(u, ft)
 				var g1: String = await er.run_followup_qte(u, 1)
 				if g1 != "miss" and result == "" and not u.dead and not ft.dead:
 					er.begin_followup(u, ft, 1, g1)
-					await _do_attack(u, [ft], false, true)
+					await _do_attack(u, [ft], false, true, {"_e33_skip_approach": true, "_e33_stay_close": true})
 					er.end_followup()
 					if g1 == "perfect" and result == "" and not u.dead and not ft.dead:
-						_e33_qte_cam(u)
+						_e33_melee_qte_cam(u, ft)
 						var g2: String = await er.run_followup_qte(u, 2)
 						if g2 != "miss" and result == "" and not u.dead and not ft.dead:
 							er.begin_followup(u, ft, 2, g2)
-							await _do_attack(u, [ft], true, true)
+							await _do_attack(u, [ft], true, true, {"_e33_skip_approach": true})
 							er.end_followup()
-				_default_cam_smooth()
+							returned_by_finisher = true
+							did_finisher = true
+				er._in_melee_combo = false
+			if not returned_by_finisher:
+				await _e33_return_home(u, ts, held_return)
+			if did_finisher and ft != null and not ft.dead:
+				await _e33_guard_followup(ft)
+			_default_cam_smooth()
 		if er.def_active:
 			var res := er.end_defense()
 			var is_j: bool = str(res.get("kind", "")) == "jump"
@@ -3672,6 +3772,8 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 				await _do_attack(cu, [u], ctot >= 2 and ci == ctot - 1, true)
 				er.end_counter()
 			if ctot > 0:
+				if not u.dead and not u.absent:
+					await _e33_guard_followup(u)
 				_default_cam_smooth()
 		elif did_qte_cam and not er._in_followup and not er._in_counter and not er._in_synergy:
 			_default_cam_smooth()
@@ -3720,6 +3822,8 @@ func apply_settle(att: BattleUnit, t: BattleUnit, rec: Dictionary, hit_result: i
 	if e33_react != null and Game.battle_e33() and att.party:
 		if int(r.hp) > 0 and not t.party:
 			var mult := e33_react.consume_attack_mult(att)
+			if e33_react.is_broken(t):
+				mult *= 1.5
 			if not is_equal_approx(mult, 1.0):
 				r.hp = maxi(1, int(roundf(float(r.hp) * mult)))
 		elif int(r.hp) < 0 and t.party:
@@ -3766,8 +3870,12 @@ func apply_settle(att: BattleUnit, t: BattleUnit, rec: Dictionary, hit_result: i
 			hurt(t)
 			if att.party and not t.party:
 				_juji_gain_hit(att, t)
+				if e33_react != null and Game.battle_e33() and not t.dead:
+					e33_react.add_break(t, e33_react.calc_break_gain(att, t, rec))
 			elif t.party:
 				_juji_gain_hurt(t, att, dmg)
+				if e33_react != null and Game.battle_e33():
+					e33_react.on_party_hurt(t, dmg)
 		else:
 			if t.dead and t.hp > 0:
 				t.revive()
@@ -3979,6 +4087,9 @@ func _check_end() -> void:
 # ---------------- 敌方 AI (0x401ae0) ----------------
 
 func _enemy_turn(u: BattleUnit) -> void:
+	if e33_react != null and Game.battle_e33() and not u.party and e33_react.consume_broken_turn(u):
+		await get_tree().create_timer(0.65).timeout
+		return
 	for fa in OS.get_cmdline_user_args():   # 调试: --force-enemy-skill=技能号 敌人轮到时直接对我方放这招
 		if fa.begins_with("--force-enemy-skill=") and not u.party:
 			var fr := obj(int(fa.substr(20)))
@@ -4742,6 +4853,8 @@ func _build_ui() -> void:
 	hud.bt = self
 	add_child(hud)
 	hud.slide_in()
+	if Game.battle_e33():
+		_e33_r().maybe_show_guide()
 	_dim = ColorRect.new()
 	_dim.color = Color(0, 0, 0, 8.0 / 255.0)
 	_dim.size = Vector2(800, 600)
@@ -4965,6 +5078,12 @@ func _victory_cam() -> void:
 ## 数值在这里一次写进存档, 画面上再按原版逐帧滚动显示。升级每级一页 (同一人连升几级就几页)
 func _victory() -> void:
 	_roll_drops()
+	var e33_stats := {}
+	if e33_react != null and Game.battle_e33():
+		e33_stats = e33_react.battle_summary()
+		if bool(e33_stats.get("flawless", false)):
+			rewards.exp = int(roundf(float(rewards.exp) * 1.15))
+			rewards.money = int(roundf(float(rewards.money) * 1.15))
 	var cards: Array = []
 	var levelups: Array = []
 	for u in units:
@@ -5042,4 +5161,5 @@ func _victory() -> void:
 			State.dojo_store(dc)
 			dojo_tip = "%s学到法术【%s】" % [str(obj(3).get("name", "")), str(obj(int(dc.spell)).get("name", dc.spell))]
 	await hud.results({"dojo_tip": dojo_tip, "cards": cards, "levelups": levelups, "money": int(rewards.money),
-		"res": [int(rewards.res[0]), int(rewards.res[1]), int(rewards.res[2])], "tech": tech_gain, "items": rows.slice(0, 10)})
+		"res": [int(rewards.res[0]), int(rewards.res[1]), int(rewards.res[2])], "tech": tech_gain, "items": rows.slice(0, 10),
+		"e33_stats": e33_stats})

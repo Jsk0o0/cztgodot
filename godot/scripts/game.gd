@@ -1020,7 +1020,10 @@ func _sfx_stream(id: int) -> AudioStreamWAV:
 	return s
 
 
-func play_sound(id: int) -> void:
+var _e33_guide_shown := false
+
+
+func play_sound(id: int, pitch := 1.0) -> void:
 	if id <= 0:
 		return
 	var s := _sfx_stream(id)
@@ -1039,6 +1042,7 @@ func play_sound(id: int) -> void:
 			add_child(p)
 			_sfx_players.append(p)
 	p.stream = s
+	p.pitch_scale = clampf(pitch, 0.5, 2.0)
 	p.volume_db = linear_to_db(clampf(float(settings.get_value("audio", "sfx", 0.8)), 0.0, 1.0) + 0.0001)
 	p.play()
 
