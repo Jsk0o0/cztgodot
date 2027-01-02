@@ -3419,6 +3419,40 @@ func _e33_cutin_cam(m: int) -> void:
 	cam.roll_target = float(ec[4]) - 0.8
 
 
+func _e33_qte_cam(u: BattleUnit) -> void:
+	if not Game.battle_e33() or u == null:
+		return
+	var m := int(u.member)
+	if not E33_TURN_CAM.has(m):
+		return
+	var ec: Array = E33_TURN_CAM[m]
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 3)
+		cam.set_speed(ch, 4)
+	# QTE 动作蓄势特写机位: 比主菜单稍拉宽 1.35× 让云狐/人物动作与蓄力前扑尽收眼底, 荷兰角更具张力
+	cam.set_target(ec[0] + Vector3(0.0, -8.0, 20.0))
+	cam.set_angles(ec[1].x + 2.5, ec[1].y + (-8.0 if ec[1].y > 180.0 else 8.0), 0.0)
+	cam.set_distance(float(ec[2]) * 1.42)
+	cam.zoom_kt = float(ec[3]) + 0.3
+	cam.roll_target = -4.0
+
+
+func _e33_action_cam() -> void:
+	if not Game.battle_e33():
+		return
+	cam.follow = null
+	for ch in 3:
+		cam.set_mode(ch, 3)
+		cam.set_speed(ch, 5)
+	# 动态战场中近景跟拍 (比原版 1600 远景更贴身有冲击力)
+	cam.set_target(Vector3(10.0, 52.0, -180.0))
+	cam.set_angles(13.0, 353.0, 0.0)
+	cam.set_distance(1260.0)
+	cam.zoom_kt = 10.6
+	cam.roll_target = -2.0
+
+
 func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 	var er := _e33_r()
 	if er == null:
@@ -3427,9 +3461,15 @@ func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 	er.consume_synergy()
 	_end_turn_cam()
 	hud_panel = false
+	er.set_letterbox(true)
 	Game.play_sound(527)
-	er.add_banner(str(syn.banner), str(syn.sub), er.VERMILION, 1.15, true)
-	await get_tree().create_timer(0.45).timeout
+	er.trigger_speedlines(er.VERMILION, 0.90, 1.45)
+	er.trigger_flash(Color(1.0, 0.42, 0.20, 0.26), 0.22)
+	er.spawn_slash(Vector2(400.0, 250.0), -0.26, 720.0, er.VERMILION, 0.44, 22.0)
+	er.spawn_slash(Vector2(400.0, 250.0), 0.30, 660.0, er.GOLD_BRIGHT, 0.40, 16.0)
+	er.spawn_sparks(Vector2(400.0, 250.0), er.GOLD_BRIGHT, 46, 660.0)
+	er.spawn_cutin(syn.members, str(syn.banner), str(syn.sub), er.VERMILION, 1.35)
+	await get_tree().create_timer(0.55).timeout
 	var steps: Array = syn.steps
 	var perf_cnt := 0
 	var good_cnt := 0
@@ -3500,8 +3540,14 @@ func _do_synergy(u: BattleUnit, syn: Dictionary, ts: Array) -> void:
 		for fe in alive(false):
 			fe.knock = int(fe.knock) + (400 if steps.size() >= 3 else 340)
 		var pct := 190 if steps.size() >= 3 else (175 if int(syn.scope) == 0 else 165)
-		er.add_banner("%s · 极" % str(syn.banner), "合击全完美 · 威力 %d%% · 敌方行动重创击退" % pct, er.GOLD_BRIGHT, 1.10, true)
-		await get_tree().create_timer(0.55).timeout
+		er.trigger_speedlines(er.GOLD_BRIGHT, 0.85, 1.40)
+		er.trigger_flash(Color(1.0, 0.90, 0.55, 0.28), 0.22)
+		er.spawn_slash(Vector2(400.0, 270.0), -0.30, 740.0, er.GOLD_BRIGHT, 0.46, 22.0)
+		er.spawn_slash(Vector2(400.0, 270.0), 0.34, 680.0, er.VERMILION, 0.42, 16.0)
+		er.spawn_sparks(Vector2(400.0, 270.0), er.GOLD_BRIGHT, 50, 680.0)
+		er.spawn_cutin(syn.members, "%s · 极" % str(syn.banner), "合击全完美 · 威力 %d%% · 敌方行动重创击退" % pct, er.GOLD_BRIGHT, 1.15)
+		await get_tree().create_timer(0.60).timeout
+	er.set_letterbox(false)
 	_default_cam_smooth()
 	hud_panel = true
 
@@ -3522,13 +3568,18 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 		if x is BattleUnit and x.summon and not x.dead and x.actor:
 			fade_unit(x, false, 0xff)
 	var er := _e33_r()
+	var did_qte_cam := false
 	if er and settle:
 		var hits_foe := u.party and ts.any(func(x): return x is BattleUnit and not x.party)
 		var hits_ally := u.party and not hits_foe and ts.any(func(x): return x is BattleUnit and x.party)
 		var hits_party := not u.party and ts.any(func(x): return x is BattleUnit and x.party)
-		if hits_foe:
+		if hits_foe and not er._in_counter and not er._in_followup and not er._in_synergy and not auto_pick():
+			_e33_qte_cam(u)
+			did_qte_cam = true
 			await er.run_action_qte(u, rec, false)
-		elif hits_ally:
+		elif hits_ally and not er._in_counter and not er._in_followup and not er._in_synergy and not auto_pick():
+			_e33_qte_cam(u)
+			did_qte_cam = true
 			await er.run_action_qte(u, rec, true)
 		elif hits_party:
 			er.begin_defense(u, ts, rec)
@@ -3545,6 +3596,19 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 			if r < 0:
 				steps = v.steps
 				break
+	# 灵动连招派生 / 反击 / 合击: 自动注入炽金/朱红 3D 残影分身与武器流光拖尾!
+	if er and u.party and not u.summon and (er._in_followup or er._in_counter or er._in_synergy):
+		var hot_fx: bool = er._in_synergy or (er._in_followup and er._followup_mult >= 1.2) or (er._in_counter and er._coop_bonus > 0.0)
+		var ghost_argb := [210, 255, 115, 65] if hot_fx else [185, 255, 210, 95]
+		var trail_rgb := [255, 105, 55] if hot_fx else [255, 200, 75]
+		var wrapped: Array = [
+			{"t": "afterimage", "on": true, "args": [2, 8], "argb": ghost_argb},
+			{"t": "trail", "on": true, "alpha": 165, "rgb": trail_rgb, "len": 10},
+		]
+		wrapped.append_array(steps)
+		wrapped.append({"t": "afterimage", "on": false, "args": [2, 8], "argb": ghost_argb})
+		wrapped.append({"t": "trail", "on": false, "alpha": 0, "rgb": [0, 0, 0], "len": 8})
+		steps = wrapped
 	var run := AtkRunner.new()
 	run.bt = self
 	run.caster = u
@@ -3557,6 +3621,8 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 	face(u, 1)
 	_before_atk(u)
 	_end_turn_cam()
+	if did_qte_cam or (er != null and (er._in_followup or er._in_counter)):
+		_e33_action_cam()
 	_saved_cam = {"ft": cam.ft, "angt": cam.angt, "dt": cam.dt, "follow": cam.follow, "off": cam.follow_off, "instant": AtkRunner.sw_cam_instant}
 	await run.run()   # 直接等执行函数 (全是镜头指令的演出会同步跑完, 等信号会错过)
 	run.queue_free()
@@ -3574,31 +3640,41 @@ func _run_atk(u: BattleUnit, ts: Array, rec: Dictionary, atk_id: int, crit: bool
 					ft = x
 					break
 			if ft != null:
-				# 普攻破极 → 弹出二段「追」字连招派生 QTE; 二段完美再解锁三段「绝」字绝杀终连!
+				# 普攻破极 → 拉近特写弹出二段「追」字连招派生 QTE; 二段完美再解锁三段「绝」字绝杀终连!
+				_e33_qte_cam(u)
 				var g1: String = await er.run_followup_qte(u, 1)
 				if g1 != "miss" and result == "" and not u.dead and not ft.dead:
 					er.begin_followup(u, ft, 1, g1)
 					await _do_attack(u, [ft], false, true)
 					er.end_followup()
 					if g1 == "perfect" and result == "" and not u.dead and not ft.dead:
+						_e33_qte_cam(u)
 						var g2: String = await er.run_followup_qte(u, 2)
 						if g2 != "miss" and result == "" and not u.dead and not ft.dead:
 							er.begin_followup(u, ft, 2, g2)
 							await _do_attack(u, [ft], true, true)
 							er.end_followup()
+				_default_cam_smooth()
 		if er.def_active:
 			var res := er.end_defense()
 			var is_j: bool = str(res.get("kind", "")) == "jump"
 			var cunits: Array = res.get("units", [])
 			var ctot := cunits.size()
+			var cmems: Array = []
+			for cu0 in cunits:
+				cmems.append(int(cu0.member))
 			for ci in ctot:
 				var cu = cunits[ci]
 				if result != "" or u.dead or u.absent or cu.dead:
 					break
-				er.begin_counter(cu, u, is_j, ci, ctot)
-				await get_tree().create_timer(0.28 if ci == 0 else 0.10).timeout
+				er.begin_counter(cu, u, is_j, ci, ctot, cmems)
+				await get_tree().create_timer(0.32 if ci == 0 else 0.10).timeout
 				await _do_attack(cu, [u], ctot >= 2 and ci == ctot - 1, true)
 				er.end_counter()
+			if ctot > 0:
+				_default_cam_smooth()
+		elif did_qte_cam and not er._in_followup and not er._in_counter and not er._in_synergy:
+			_default_cam_smooth()
 
 
 func _default_cam_smooth() -> void:
