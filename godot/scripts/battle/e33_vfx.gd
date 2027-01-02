@@ -1,0 +1,840 @@
+class_name E33Vfx
+extends RefCounted
+## 灵动战斗 · 原创古风 3D 特效组件库 (程序化网格/ShaderMaterial + 原版武器 GLB 复用)
+## 坐标约定: 全部使用 bt.to_world(gpos) 后的 Godot 世界坐标 (1 game unit = 0.01 m)
+## 渲染约定: 全部 unshaded + blend_add + cull_disabled + depth_draw_never, 杜绝暗场/景深/Z-fighting 干扰
+
+const HELD_MORPH := preload("res://scripts/held_morph.gd")
+const XUANYUAN_GLB := "game/held/item_4115_1.glb"
+
+
+const SHADER_BAGUA := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 col_main : source_color = vec4(1.0, 0.84, 0.38, 1.0);
+uniform vec4 col_core : source_color = vec4(1.0, 0.96, 0.80, 1.0);
+uniform float time_val = 0.0;
+uniform float charge = 0.0;
+uniform float alpha_mul = 1.0;
+
+float ring_line(float r, float target, float width) {
+	return smoothstep(width, width * 0.18, abs(r - target));
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	if (r > 1.0) { discard; }
+	float ang = atan(p.y, p.x);
+
+	float spd = 0.45 + charge * 0.38;
+	float a_outer = ang + time_val * spd;
+	float a_inner = ang - time_val * (spd * 1.45);
+
+	// 外双环 + 星宿细环
+	float l = 0.0;
+	l += ring_line(r, 0.94, 0.022) * 1.15;
+	l += ring_line(r, 0.86, 0.014) * 0.85;
+	l += ring_line(r, 0.67, 0.018) * 1.0;
+	l += ring_line(r, 0.36, 0.016) * 0.95;
+
+	// 外环星宿刻度 (32 等分)
+	float ticks = smoothstep(0.06, 0.0, abs(fract(a_outer * 5.092958) - 0.5) - 0.02);
+	float tick_band = smoothstep(0.86, 0.88, r) * (1.0 - smoothstep(0.92, 0.94, r));
+	l += ticks * tick_band * 0.7;
+
+	// 八卦八段卦象符文 (r in [0.69, 0.84], 按 8 卦扇区绘制阴阳三爻)
+	float sec_f = fract((a_outer + 3.14159265) / 6.2831853 * 8.0);
+	float sec_i = floor(fract((a_outer + 3.14159265) / 6.2831853) * 8.0);
+	float sec_gap = smoothstep(0.11, 0.16, sec_f) * smoothstep(0.11, 0.16, 1.0 - sec_f);
+	float r_bar = (r - 0.69) / 0.15;
+	if (r_bar > 0.0 && r_bar < 1.0) {
+		float yao = floor(r_bar * 3.0);
+		float yao_f = fract(r_bar * 3.0);
+		float yao_m = smoothstep(0.18, 0.28, yao_f) * smoothstep(0.18, 0.28, 1.0 - yao_f);
+		float bit_idx = mod(sec_i + yao, 3.0);
+		float is_yin = step(1.5, mod(sec_i * 1.37 + yao * 2.13 + bit_idx, 3.0));
+		float center_break = smoothstep(0.06, 0.10, abs(sec_f - 0.5));
+		float bar = mix(1.0, center_break, is_yin);
+		l += sec_gap * yao_m * bar * (0.78 + 0.22 * charge);
+	}
+
+	// 内圈双交错旋转正方形 (八芒星几何阵)
+	vec2 p1 = mat2(vec2(cos(a_inner - ang), -sin(a_inner - ang)), vec2(sin(a_inner - ang), cos(a_inner - ang))) * p;
+	float box1 = max(abs(p1.x), abs(p1.y));
+	float rot45 = a_inner - ang + 0.78539816;
+	vec2 p2 = mat2(vec2(cos(rot45), -sin(rot45)), vec2(sin(rot45), cos(rot45))) * p;
+	float box2 = max(abs(p2.x), abs(p2.y));
+	l += ring_line(box1, 0.47, 0.017) * (0.78 + 0.18 * charge);
+	l += ring_line(box2, 0.47, 0.017) * (0.78 + 0.18 * charge);
+
+	// 八向放射剑纹
+	float rays = pow(abs(cos(a_inner * 4.0)), 24.0) * smoothstep(0.36, 0.42, r) * (1.0 - smoothstep(0.62, 0.67, r));
+	l += rays * 0.9;
+
+	// 中心太极阴阳柔光 + 蓄势脉动
+	float pulse = 0.85 + 0.15 * sin(time_val * (4.0 + charge * 2.0));
+	float core = exp(-r * r * 14.0) * (0.55 + 0.35 * charge) * pulse;
+	float rim_glow = exp(-pow((r - 0.86) * 8.0, 2.0)) * 0.28 * (1.0 + charge * 0.4);
+	float taiji_s = sin(p1.x * 9.0 + p1.y * 5.0 + time_val * 2.2) * smoothstep(0.34, 0.10, r);
+	float yin_yang = smoothstep(-0.08, 0.08, taiji_s) * smoothstep(0.35, 0.28, r) * 0.32;
+
+	float edge_fade = 1.0 - smoothstep(0.95, 1.0, r);
+	float intensity = (l * (1.0 + charge * 0.28) + core + rim_glow + yin_yang) * edge_fade;
+	vec3 c = mix(col_main.rgb, col_core.rgb, clamp(core * 0.9 + l * 0.35, 0.0, 1.0));
+	ALBEDO = c * intensity * (1.25 + charge * 0.25);
+	ALPHA = clamp(intensity * alpha_mul, 0.0, 1.0);
+}
+"""
+
+const SHADER_IMPACT_RING := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 col_main : source_color = vec4(1.0, 0.82, 0.32, 1.0);
+uniform float progress = 0.0;
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float front = mix(0.08, 0.94, 1.0 - pow(1.0 - progress, 2.4));
+	float w = mix(0.14, 0.045, progress);
+	float ring = smoothstep(w, w * 0.12, abs(r - front));
+	float inner = smoothstep(w * 2.4, 0.0, front - r) * step(r, front) * 0.28 * (1.0 - progress);
+	float crack = pow(abs(sin(ang * 10.0 + progress * 4.0)), 10.0) * ring * 0.45;
+	float fade = (1.0 - smoothstep(0.35, 1.0, progress)) * (1.0 - smoothstep(0.93, 1.0, r));
+	float val = (ring * 1.45 + inner + crack) * fade;
+	ALBEDO = mix(col_main.rgb, vec3(1.0, 0.98, 0.90), ring * 0.55) * val * 2.1;
+	ALPHA = clamp(val, 0.0, 1.0);
+}
+"""
+
+const SHADER_PILLAR := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 col_main : source_color = vec4(1.0, 0.85, 0.40, 1.0);
+uniform float time_val = 0.0;
+uniform float alpha_mul = 1.0;
+
+void fragment() {
+	float v = UV.y;
+	float u = UV.x;
+	float streaks = 0.60 + 0.40 * sin(u * 37.699 + time_val * 5.0) * sin(v * 18.0 - time_val * 16.0);
+	float vert_fade = smoothstep(0.0, 0.10, v) * (1.0 - smoothstep(0.55, 1.0, v));
+	float rim = pow(max(0.0, abs(dot(normalize(NORMAL), normalize(VIEW)))), 0.75);
+	float val = streaks * vert_fade * (0.55 + 0.65 * rim) * alpha_mul;
+	ALBEDO = mix(col_main.rgb, vec3(1.0, 0.98, 0.88), clamp(rim * 0.55 + (1.0 - v) * 0.25, 0.0, 1.0)) * val * 1.9;
+	ALPHA = clamp(val, 0.0, 1.0);
+}
+"""
+
+const SHADER_SLASH_ARC := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 col_main : source_color = vec4(1.0, 0.78, 0.28, 1.0);
+uniform float progress = 0.0;
+
+void fragment() {
+	float u = UV.x;
+	float v = UV.y;
+	float head = mix(0.0, 1.25, clamp(progress * 1.55, 0.0, 1.0));
+	float tail = max(0.0, head - mix(0.65, 0.28, progress));
+	float along = smoothstep(tail, tail + 0.16, u) * (1.0 - smoothstep(head - 0.08, head, u));
+	float across = sin(v * 3.14159265);
+	float core = pow(across, 3.0);
+	float edge_w = smoothstep(0.0, 0.18, u) * smoothstep(1.0, 0.82, u);
+	float fade = 1.0 - smoothstep(0.42, 1.0, progress);
+	float val = along * (0.45 * across + 1.15 * core) * edge_w * fade;
+	ALBEDO = mix(col_main.rgb, vec3(1.0, 0.98, 0.90), core * 0.72) * val * 2.4;
+	ALPHA = clamp(val, 0.0, 1.0);
+}
+"""
+
+const SHADER_SWORD_BLADE := """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled;
+
+uniform vec4 col_core : source_color = vec4(1.0, 0.98, 0.88, 1.0);
+uniform vec4 col_edge : source_color = vec4(0.95, 0.72, 0.25, 1.0);
+uniform float lit = 0.35;
+uniform float time_val = 0.0;
+uniform float alpha_mul = 1.0;
+
+void fragment() {
+	float x_norm = clamp(abs(UV.x * 2.0 - 1.0), 0.0, 1.0);
+	float y_norm = clamp(UV.y, 0.0, 1.0);
+	// 中心锐利炽亮剑脊 + 流动剑纹 + 刃缘琥珀金辉
+	float spine = exp(-x_norm * x_norm * 18.0);
+	float edge = smoothstep(0.55, 1.0, x_norm);
+	float flow = 0.80 + 0.20 * sin(y_norm * 16.0 - time_val * 10.0);
+	float tip_glow = smoothstep(0.55, 1.0, y_norm) * 0.45;
+	vec3 dark_steel = mix(vec3(0.18, 0.24, 0.30), col_edge.rgb * 0.65, lit);
+	vec3 c = mix(dark_steel, col_edge.rgb * flow, 0.35 + edge * 0.55 + lit * 0.35);
+	c = mix(c, col_core.rgb, clamp(spine * (0.65 + lit * 0.55) + tip_glow * lit, 0.0, 1.0));
+	c *= (0.95 + lit * 0.95);
+	ALBEDO = c;
+	ALPHA = clamp((0.88 + spine * 0.12) * alpha_mul, 0.0, 1.0);
+}
+"""
+
+const SHADER_SWORD_AURA := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 col_core : source_color = vec4(1.0, 0.96, 0.80, 1.0);
+uniform vec4 col_edge : source_color = vec4(1.0, 0.68, 0.20, 1.0);
+uniform float lit = 0.2;
+uniform float time_val = 0.0;
+uniform float alpha_mul = 1.0;
+
+void fragment() {
+	float fres = pow(1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
+	float pulse = 0.78 + 0.22 * sin(time_val * 10.0 + VERTEX.z * 6.0);
+	float val = (0.28 + lit * 0.95) * (0.42 + fres * 0.85) * pulse * alpha_mul;
+	ALBEDO = mix(col_edge.rgb, col_core.rgb, clamp(lit * 0.65 + (1.0 - fres) * 0.35, 0.0, 1.0)) * val * 1.85;
+	ALPHA = clamp(val, 0.0, 1.0);
+}
+"""
+
+static var _sh_bagua: Shader
+static var _sh_ring: Shader
+static var _sh_pillar: Shader
+static var _sh_slash: Shader
+static var _sh_blade: Shader
+static var _sh_aura: Shader
+
+
+static func _shader(slot: String) -> Shader:
+	match slot:
+		"bagua":
+			if _sh_bagua == null:
+				_sh_bagua = Shader.new()
+				_sh_bagua.code = SHADER_BAGUA
+			return _sh_bagua
+		"ring":
+			if _sh_ring == null:
+				_sh_ring = Shader.new()
+				_sh_ring.code = SHADER_IMPACT_RING
+			return _sh_ring
+		"pillar":
+			if _sh_pillar == null:
+				_sh_pillar = Shader.new()
+				_sh_pillar.code = SHADER_PILLAR
+			return _sh_pillar
+		"slash":
+			if _sh_slash == null:
+				_sh_slash = Shader.new()
+				_sh_slash.code = SHADER_SLASH_ARC
+			return _sh_slash
+		"blade":
+			if _sh_blade == null:
+				_sh_blade = Shader.new()
+				_sh_blade.code = SHADER_SWORD_BLADE
+			return _sh_blade
+		_:
+			if _sh_aura == null:
+				_sh_aura = Shader.new()
+				_sh_aura.code = SHADER_SWORD_AURA
+			return _sh_aura
+
+
+## 让节点局部 -Z 轴稳妥指向目标世界坐标 (避免与 UP 共线报错)
+static func orient_toward(node: Node3D, target_world: Vector3) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var dir := target_world - node.global_position
+	if dir.length_squared() < 0.0001:
+		return
+	var up := Vector3.UP if absf(dir.normalized().dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+	node.look_at(target_world, up)
+
+
+## 1. 地面 3D 太极八卦星宿剑阵
+class BaguaSeal extends Node3D:
+	var mat: ShaderMaterial
+	var t := 0.0
+	var charge_target := 0.0
+	var charge_cur := 0.0
+	var fading := false
+	var fade_t := 0.0
+	var fade_dur := 0.45
+
+	func set_charge(level: float) -> void:
+		charge_target = clampf(level, 0.0, 3.0)
+
+	func fade_out(dur := 0.42) -> void:
+		if fading:
+			return
+		fading = true
+		fade_t = 0.0
+		fade_dur = maxf(0.05, dur)
+
+	func _process(delta: float) -> void:
+		t += delta
+		charge_cur = lerpf(charge_cur, charge_target, minf(1.0, delta * 6.5))
+		var intro := clampf(t / 0.28, 0.0, 1.0)
+		var sc := lerpf(0.35, 1.0, 1.0 - pow(1.0 - intro, 3.0))
+		scale = Vector3(sc, 1.0, sc)
+		if mat:
+			mat.set_shader_parameter("time_val", t)
+			mat.set_shader_parameter("charge", charge_cur)
+			if fading:
+				fade_t += delta
+				var a := 1.0 - clampf(fade_t / fade_dur, 0.0, 1.0)
+				mat.set_shader_parameter("alpha_mul", a)
+				if fade_t >= fade_dur:
+					queue_free()
+			else:
+				mat.set_shader_parameter("alpha_mul", intro)
+
+
+static func spawn_bagua_seal(parent: Node, pos: Vector3, radius := 2.4, col := Color(1.0, 0.84, 0.36, 1.0)) -> BaguaSeal:
+	var node := BaguaSeal.new()
+	node.position = pos + Vector3(0.0, 0.06, 0.0)
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(radius * 2.0, radius * 2.0)
+	mi.mesh = pm
+	var sm := ShaderMaterial.new()
+	sm.shader = _shader("bagua")
+	sm.set_shader_parameter("col_main", col)
+	sm.set_shader_parameter("col_core", Color(1.0, 0.97, 0.84, 1.0))
+	sm.set_shader_parameter("alpha_mul", 0.0)
+	mi.material_override = sm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi)
+	node.mat = sm
+	parent.add_child(node)
+	return node
+
+
+## 2. 轩辕圣剑节点 (优先加载原版解封轩辕剑 GLB + 官方剑身流光 UV 动画, 失败时回退程序化古剑)
+class SpiritSword extends Node3D:
+	var blade_mat: ShaderMaterial
+	var guard_mat: StandardMaterial3D
+	var hilt_mat: StandardMaterial3D
+	var model_mats: Array = []   # [[StandardMaterial3D, base_color: Color, is_add: bool, base_trans: int]]
+	var aura_mat: ShaderMaterial
+	var trail_mat: ShaderMaterial
+	var trail_node: MeshInstance3D
+	var col_core: Color
+	var col_edge: Color
+	var t := 0.0
+	var lit_target := 0.0
+	var lit_cur := 0.0
+	var fading := false
+	var fade_t := 0.0
+	var fade_dur := 0.42
+	var base_scale := 1.0
+
+	func set_lit(v: float) -> void:
+		lit_target = clampf(v, 0.0, 1.0)
+
+	func set_trail(on: bool) -> void:
+		if trail_node:
+			trail_node.visible = on
+
+	func fade_out(dur := 0.42) -> void:
+		if fading:
+			return
+		fading = true
+		fade_t = 0.0
+		fade_dur = maxf(0.05, dur)
+		set_trail(false)
+
+	func _process(delta: float) -> void:
+		t += delta
+		lit_cur = lerpf(lit_cur, lit_target, minf(1.0, delta * 9.0))
+		var alpha := 1.0
+		if fading:
+			fade_t += delta
+			alpha = 1.0 - clampf(fade_t / fade_dur, 0.0, 1.0)
+			if fade_t >= fade_dur:
+				queue_free()
+				return
+		# 原版 GLB 材质: 随 QTE 点亮提亮, 淡出时平滑透明
+		for entry in model_mats:
+			var sm: StandardMaterial3D = entry[0]
+			var base_c: Color = entry[1]
+			var is_add: bool = bool(entry[2])
+			var base_trans: int = int(entry[3])
+			if is_add:
+				var gain := lerpf(0.75, 1.95, lit_cur) * alpha
+				sm.albedo_color = Color(base_c.r * gain, base_c.g * gain, base_c.b * gain, base_c.a * alpha)
+			else:
+				var b_mul := lerpf(0.95, 1.38, lit_cur)
+				sm.albedo_color = Color(base_c.r * b_mul, base_c.g * b_mul, base_c.b * b_mul * 0.92, base_c.a * alpha)
+				if fading and base_trans != BaseMaterial3D.TRANSPARENCY_ALPHA:
+					sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		if blade_mat:
+			blade_mat.set_shader_parameter("lit", lit_cur)
+			blade_mat.set_shader_parameter("time_val", t)
+			blade_mat.set_shader_parameter("alpha_mul", alpha)
+		if guard_mat:
+			var gc := Color(0.56, 0.40, 0.16, 1.0).lerp(Color(0.95, 0.76, 0.34, 1.0), lit_cur)
+			guard_mat.albedo_color = Color(gc.r, gc.g, gc.b, (0.90 + lit_cur * 0.10) * alpha)
+		if hilt_mat:
+			hilt_mat.albedo_color = Color(0.14, 0.11, 0.09, 0.96 * alpha)
+		if aura_mat:
+			aura_mat.set_shader_parameter("lit", lit_cur)
+			aura_mat.set_shader_parameter("time_val", t)
+			aura_mat.set_shader_parameter("alpha_mul", alpha * (0.28 + lit_cur * 0.42 if not model_mats.is_empty() else 1.0))
+		if trail_mat and trail_node and trail_node.visible:
+			trail_mat.set_shader_parameter("time_val", t)
+			trail_mat.set_shader_parameter("alpha_mul", alpha)
+
+
+static func _make_blade_mesh(half_w: float, half_t: float, len_body: float, len_tip: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b_l := Vector3(-half_w, 0.0, 0.0)
+	var b_r := Vector3(half_w, 0.0, 0.0)
+	var b_u := Vector3(0.0, half_t, 0.0)
+	var b_d := Vector3(0.0, -half_t, 0.0)
+	var m_l := Vector3(-half_w * 0.76, 0.0, -len_body)
+	var m_r := Vector3(half_w * 0.76, 0.0, -len_body)
+	var m_u := Vector3(0.0, half_t * 0.72, -len_body)
+	var m_d := Vector3(0.0, -half_t * 0.72, -len_body)
+	var tip := Vector3(0.0, 0.0, -(len_body + len_tip))
+
+	var quad_uv := func(a: Vector3, ua: Vector2, b: Vector3, ub: Vector2, c: Vector3, uc: Vector2, d: Vector3, ud: Vector2) -> void:
+		st.set_uv(ua); st.add_vertex(a)
+		st.set_uv(ub); st.add_vertex(b)
+		st.set_uv(uc); st.add_vertex(c)
+		st.set_uv(ua); st.add_vertex(a)
+		st.set_uv(uc); st.add_vertex(c)
+		st.set_uv(ud); st.add_vertex(d)
+	var tri_uv := func(a: Vector3, ua: Vector2, b: Vector3, ub: Vector2, c: Vector3, uc: Vector2) -> void:
+		st.set_uv(ua); st.add_vertex(a)
+		st.set_uv(ub); st.add_vertex(b)
+		st.set_uv(uc); st.add_vertex(c)
+
+	# 4 条带 UV 的棱面剑身 (u=0.5 剑脊, u=0/1 剑刃, v=0 护手 → v=1 剑尖)
+	quad_uv.call(b_u, Vector2(0.5, 0.0), b_r, Vector2(1.0, 0.0), m_r, Vector2(1.0, 0.74), m_u, Vector2(0.5, 0.74))
+	quad_uv.call(b_r, Vector2(1.0, 0.0), b_d, Vector2(0.5, 0.0), m_d, Vector2(0.5, 0.74), m_r, Vector2(1.0, 0.74))
+	quad_uv.call(b_d, Vector2(0.5, 0.0), b_l, Vector2(0.0, 0.0), m_l, Vector2(0.0, 0.74), m_d, Vector2(0.5, 0.74))
+	quad_uv.call(b_l, Vector2(0.0, 0.0), b_u, Vector2(0.5, 0.0), m_u, Vector2(0.5, 0.74), m_l, Vector2(0.0, 0.74))
+	# 4 条修长锋利剑尖
+	tri_uv.call(m_u, Vector2(0.5, 0.74), m_r, Vector2(1.0, 0.74), tip, Vector2(0.5, 1.0))
+	tri_uv.call(m_r, Vector2(1.0, 0.74), m_d, Vector2(0.5, 0.74), tip, Vector2(0.5, 1.0))
+	tri_uv.call(m_d, Vector2(0.5, 0.74), m_l, Vector2(0.0, 0.74), tip, Vector2(0.5, 1.0))
+	tri_uv.call(m_l, Vector2(0.0, 0.74), m_u, Vector2(0.5, 0.74), tip, Vector2(0.5, 1.0))
+	st.generate_normals()
+	return st.commit()
+
+
+static func _make_guard_mesh() -> ArrayMesh:
+	# 双翼上翘纤薄古铜剑格 (彻底取代厚重方块)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_f := Vector3(0.0, 0.0, -0.09)
+	var c_b := Vector3(0.0, 0.0, 0.05)
+	var c_u := Vector3(0.0, 0.055, -0.01)
+	var c_d := Vector3(0.0, -0.055, -0.01)
+	var l_tip := Vector3(-0.29, 0.0, -0.065)
+	var r_tip := Vector3(0.29, 0.0, -0.065)
+	var tri := func(a: Vector3, b: Vector3, c: Vector3) -> void:
+		st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+	# 左翼尖
+	tri.call(c_u, l_tip, c_f); tri.call(c_u, c_b, l_tip)
+	tri.call(c_d, c_f, l_tip); tri.call(c_d, l_tip, c_b)
+	# 右翼尖
+	tri.call(c_u, c_f, r_tip); tri.call(c_u, r_tip, c_b)
+	tri.call(c_d, r_tip, c_f); tri.call(c_d, c_b, r_tip)
+	st.generate_normals()
+	return st.commit()
+
+
+static func _prep_held_materials(root: Node, out_mats: Array) -> void:
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(s)
+			if m is StandardMaterial3D:
+				var sm := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+				sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+				sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				if sm.albedo_texture == null:
+					sm.vertex_color_use_as_albedo = true
+				var is_add := sm.blend_mode == BaseMaterial3D.BLEND_MODE_ADD
+				if is_add:
+					sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+				mi.set_surface_override_material(s, sm)
+				out_mats.append([sm, sm.albedo_color, is_add, sm.transparency])
+
+
+## 通用手持武器 GLB 构造器 (挂接原版武器模型、贴图与 UV 光流动画; 局部 -Z 朝武器前端)
+static func build_spirit_sword(col_core := Color(1.0, 0.96, 0.78, 1.0), col_edge := Color(0.98, 0.72, 0.24, 1.0), scale_f := 1.0, glb_path := XUANYUAN_GLB) -> SpiritSword:
+	var root := SpiritSword.new()
+	root.col_core = col_core
+	root.col_edge = col_edge
+	root.base_scale = scale_f
+	root.scale = Vector3.ONE * scale_f
+
+	var loaded := false
+	if glb_path != "" and FileAccess.file_exists(Game.asset_path(glb_path)):
+		var glb_node := Game.load_glb(glb_path)
+		if glb_node != null:
+			loaded = true
+			var holder := Node3D.new()
+			# item_4115_1.glb 剑尖在 +Y (~0.90m), 剑格在 +Y (~0.19m)
+			# 绕 X 轴转 -90° → 剑尖精准映射为局部 -Z, 剑面 X 宽正面朝向镜头
+			holder.scale = Vector3.ONE * 2.15
+			holder.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+			holder.position = Vector3(0.0, 0.0, 0.42)
+			holder.add_child(glb_node)
+			root.add_child(holder)
+
+			_prep_held_materials(glb_node, root.model_mats)
+			var aps := glb_node.find_children("*", "AnimationPlayer", true, false)
+			if aps.size() and (aps[0] as AnimationPlayer).has_animation("held"):
+				(aps[0] as AnimationPlayer).get_animation("held").loop_mode = Animation.LOOP_LINEAR
+				(aps[0] as AnimationPlayer).play("held")
+			HELD_MORPH.attach(glb_node, glb_path)
+
+	if not loaded:
+		# 回退: 程序化棱形修长双刃剑身
+		var blade := MeshInstance3D.new()
+		blade.mesh = _make_blade_mesh(0.088, 0.032, 1.56, 0.62)
+		var bm := ShaderMaterial.new()
+		bm.shader = _shader("blade")
+		bm.set_shader_parameter("col_core", col_core)
+		bm.set_shader_parameter("col_edge", col_edge)
+		bm.set_shader_parameter("lit", 0.35)
+		blade.material_override = bm
+		blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(blade)
+		root.blade_mat = bm
+
+		var gm := StandardMaterial3D.new()
+		gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		gm.albedo_color = Color(0.84, 0.64, 0.26, 0.96)
+		root.guard_mat = gm
+
+		var hm := StandardMaterial3D.new()
+		hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		hm.albedo_color = Color(0.14, 0.11, 0.09, 0.96)
+		root.hilt_mat = hm
+
+		var guard := MeshInstance3D.new()
+		guard.mesh = _make_guard_mesh()
+		guard.position = Vector3(0.0, 0.0, 0.02)
+		guard.material_override = gm
+		guard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(guard)
+
+		var hilt := MeshInstance3D.new()
+		var hcyl := CylinderMesh.new()
+		hcyl.top_radius = 0.026
+		hcyl.bottom_radius = 0.028
+		hcyl.height = 0.36
+		hcyl.radial_segments = 8
+		hilt.mesh = hcyl
+		hilt.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		hilt.position = Vector3(0.0, 0.0, 0.22)
+		hilt.material_override = hm
+		hilt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(hilt)
+
+		var pommel := MeshInstance3D.new()
+		var psph := TorusMesh.new()
+		psph.inner_radius = 0.024
+		psph.outer_radius = 0.048
+		psph.rings = 10
+		psph.ring_segments = 8
+		pommel.mesh = psph
+		pommel.position = Vector3(0.0, 0.0, 0.43)
+		pommel.material_override = gm
+		pommel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(pommel)
+
+	# 外层流动剑气能量壳 (用原版模型时更纤薄通透, 衬托轩辕剑铭文与剑齿而不遮挡贴图)
+	var aura := MeshInstance3D.new()
+	aura.mesh = _make_blade_mesh(0.145, 0.062, 1.24, 0.48)
+	aura.position = Vector3(0.0, 0.0, 0.08 if loaded else 0.0)
+	var am := ShaderMaterial.new()
+	am.shader = _shader("aura")
+	am.set_shader_parameter("col_core", col_core)
+	am.set_shader_parameter("col_edge", col_edge)
+	am.set_shader_parameter("lit", 0.20)
+	am.set_shader_parameter("alpha_mul", 0.35 if loaded else 1.0)
+	aura.material_override = am
+	aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(aura)
+	root.aura_mat = am
+
+	# 飞行彗尾光锥 (纤长流光, 俯冲时开启)
+	var trail := MeshInstance3D.new()
+	var tcyl := CylinderMesh.new()
+	tcyl.top_radius = 0.015
+	tcyl.bottom_radius = 0.13
+	tcyl.height = 2.9
+	tcyl.radial_segments = 10
+	tcyl.cap_top = false
+	tcyl.cap_bottom = false
+	trail.mesh = tcyl
+	trail.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	trail.position = Vector3(0.0, 0.0, 1.56)
+	var tm := ShaderMaterial.new()
+	tm.shader = _shader("pillar")
+	tm.set_shader_parameter("col_main", col_core)
+	tm.set_shader_parameter("alpha_mul", 0.88)
+	trail.material_override = tm
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	trail.visible = false
+	root.add_child(trail)
+	root.trail_node = trail
+	root.trail_mat = tm
+
+	return root
+
+
+## 3. 3D 地面剑气冲击波扩散环
+class ImpactRing extends Node3D:
+	var mat: ShaderMaterial
+	var t := 0.0
+	var dur := 0.55
+
+	func _process(delta: float) -> void:
+		t += delta
+		var p := clampf(t / dur, 0.0, 1.0)
+		if mat:
+			mat.set_shader_parameter("progress", p)
+		if t >= dur:
+			queue_free()
+
+
+static func spawn_impact_ring(parent: Node, pos: Vector3, max_radius := 2.8, col := Color(1.0, 0.82, 0.34, 1.0), dur := 0.55) -> Node3D:
+	var node := ImpactRing.new()
+	node.position = pos + Vector3(0.0, 0.08, 0.0)
+	node.dur = maxf(0.08, dur)
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(max_radius * 2.0, max_radius * 2.0)
+	mi.mesh = pm
+	var sm := ShaderMaterial.new()
+	sm.shader = _shader("ring")
+	sm.set_shader_parameter("col_main", col)
+	sm.set_shader_parameter("progress", 0.0)
+	mi.material_override = sm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi)
+	node.mat = sm
+	parent.add_child(node)
+	return node
+
+
+## 4. 3D 双层冲天流光柱
+class LightPillar extends Node3D:
+	var outer_mi: MeshInstance3D
+	var inner_mi: MeshInstance3D
+	var outer_mat: ShaderMaterial
+	var inner_mat: ShaderMaterial
+	var t := 0.0
+	var dur := 0.70
+
+	func _process(delta: float) -> void:
+		t += delta
+		var p := clampf(t / dur, 0.0, 1.0)
+		var r_scale := lerpf(0.35, 1.25, 1.0 - pow(1.0 - minf(p * 3.2, 1.0), 3.0)) * (1.0 - smoothstep(0.38, 1.0, p) * 0.72)
+		var alpha := (1.0 - smoothstep(0.30, 1.0, p))
+		scale = Vector3(r_scale, 1.0, r_scale)
+		if outer_mat:
+			outer_mat.set_shader_parameter("time_val", t)
+			outer_mat.set_shader_parameter("alpha_mul", alpha * 0.92)
+		if inner_mat:
+			inner_mat.set_shader_parameter("time_val", t * 1.4)
+			inner_mat.set_shader_parameter("alpha_mul", alpha * 1.15)
+		if t >= dur:
+			queue_free()
+
+
+static func spawn_light_pillar(parent: Node, pos: Vector3, radius := 0.55, height := 8.5, col := Color(1.0, 0.85, 0.40, 1.0), dur := 0.70) -> Node3D:
+	var node := LightPillar.new()
+	node.position = pos + Vector3(0.0, height * 0.5, 0.0)
+	node.dur = maxf(0.10, dur)
+
+	var cm1 := CylinderMesh.new()
+	cm1.top_radius = radius * 0.88
+	cm1.bottom_radius = radius * 1.05
+	cm1.height = height
+	cm1.radial_segments = 20
+	cm1.cap_top = false
+	cm1.cap_bottom = false
+	var mi1 := MeshInstance3D.new()
+	mi1.mesh = cm1
+	var sm1 := ShaderMaterial.new()
+	sm1.shader = _shader("pillar")
+	sm1.set_shader_parameter("col_main", col)
+	mi1.material_override = sm1
+	mi1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi1)
+
+	var cm2 := CylinderMesh.new()
+	cm2.top_radius = radius * 0.34
+	cm2.bottom_radius = radius * 0.46
+	cm2.height = height * 1.02
+	cm2.radial_segments = 14
+	cm2.cap_top = false
+	cm2.cap_bottom = false
+	var mi2 := MeshInstance3D.new()
+	mi2.mesh = cm2
+	var sm2 := ShaderMaterial.new()
+	sm2.shader = _shader("pillar")
+	sm2.set_shader_parameter("col_main", Color(1.0, 0.98, 0.88, 1.0))
+	mi2.material_override = sm2
+	mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi2)
+
+	node.outer_mi = mi1
+	node.inner_mi = mi2
+	node.outer_mat = sm1
+	node.inner_mat = sm2
+	parent.add_child(node)
+	return node
+
+
+## 5. 3D 弧形刀光带 (扫掠溶解着色器)
+class SlashArc extends Node3D:
+	var mat: ShaderMaterial
+	var t := 0.0
+	var dur := 0.36
+
+	func _process(delta: float) -> void:
+		t += delta
+		var p := clampf(t / dur, 0.0, 1.0)
+		if mat:
+			mat.set_shader_parameter("progress", p)
+		if t >= dur:
+			queue_free()
+
+
+static func _make_arc_mesh(radius: float, width: float, span_rad: float, segs := 28) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r_in := radius - width * 0.5
+	var r_out := radius + width * 0.5
+	var start_a := -span_rad * 0.5
+	for i in segs:
+		var t0 := float(i) / float(segs)
+		var t1 := float(i + 1) / float(segs)
+		var a0 := start_a + span_rad * t0
+		var a1 := start_a + span_rad * t1
+		var p00 := Vector3(cos(a0) * r_in, 0.0, sin(a0) * r_in)
+		var p01 := Vector3(cos(a0) * r_out, 0.0, sin(a0) * r_out)
+		var p10 := Vector3(cos(a1) * r_in, 0.0, sin(a1) * r_in)
+		var p11 := Vector3(cos(a1) * r_out, 0.0, sin(a1) * r_out)
+		st.set_uv(Vector2(t0, 0.0)); st.add_vertex(p00)
+		st.set_uv(Vector2(t0, 1.0)); st.add_vertex(p01)
+		st.set_uv(Vector2(t1, 1.0)); st.add_vertex(p11)
+		st.set_uv(Vector2(t0, 0.0)); st.add_vertex(p00)
+		st.set_uv(Vector2(t1, 1.0)); st.add_vertex(p11)
+		st.set_uv(Vector2(t1, 0.0)); st.add_vertex(p10)
+	st.generate_normals()
+	return st.commit()
+
+
+static func spawn_slash_arc(parent: Node, pos: Vector3, rot_deg: Vector3, radius := 2.2, col := Color(1.0, 0.78, 0.28, 1.0), dur := 0.36) -> Node3D:
+	var node := SlashArc.new()
+	node.position = pos
+	node.rotation_degrees = rot_deg
+	node.dur = maxf(0.08, dur)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _make_arc_mesh(radius, radius * 0.42, deg_to_rad(155.0))
+	var sm := ShaderMaterial.new()
+	sm.shader = _shader("slash")
+	sm.set_shader_parameter("col_main", col)
+	sm.set_shader_parameter("progress", 0.0)
+	mi.material_override = sm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi)
+	node.mat = sm
+	parent.add_child(node)
+	return node
+
+
+## 6. MultiMeshInstance3D 炽金星火 / 剑屑粒子爆发 (跨渲染器与录屏 100% 稳定)
+class Sparks3D extends Node3D:
+	var mmi: MultiMeshInstance3D
+	var positions: Array[Vector3] = []
+	var vels: Array[Vector3] = []
+	var scales: Array[float] = []
+	var lives: Array[float] = []
+	var t := 0.0
+	var dur := 0.75
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t >= dur or mmi == null:
+			queue_free()
+			return
+		var mm := mmi.multimesh
+		var count := positions.size()
+		for i in count:
+			var life := lives[i]
+			var p_n := t / life
+			if p_n >= 1.0:
+				mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+				continue
+			vels[i] *= maxf(0.0, 1.0 - delta * 2.1)
+			vels[i].y -= 9.2 * delta
+			positions[i] += vels[i] * delta
+			var v := vels[i]
+			var fwd := v.normalized() if v.length_squared() > 0.0001 else Vector3.UP
+			var up := Vector3.UP if absf(fwd.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+			var b := Basis.looking_at(fwd, up)
+			var fade := 1.0 - p_n
+			var s := scales[i] * fade
+			var stretch := clampf(v.length() * 0.42, 0.8, 3.6) * s
+			b = b.scaled_local(Vector3(s, s, stretch))
+			mm.set_instance_transform(i, Transform3D(b, positions[i]))
+
+
+static func spawn_sparks_3d(parent: Node, pos: Vector3, col := Color(1.0, 0.86, 0.42, 1.0), count := 36, speed := 6.5, dur := 0.75) -> Node3D:
+	var node := Sparks3D.new()
+	node.position = pos
+	node.dur = maxf(0.12, dur)
+
+	var mmi := MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.instance_count = count
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.10, 0.10, 0.24)
+	mm.mesh = bm
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sm.albedo_color = col
+	mmi.material_override = sm
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mmi)
+	node.mmi = mmi
+
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for i in count:
+		var ang := rng.randf_range(0.0, TAU)
+		var elev := rng.randf_range(0.18, 1.25)
+		var spd := speed * rng.randf_range(0.45, 1.35)
+		var v := Vector3(cos(ang) * cos(elev), sin(elev), sin(ang) * cos(elev)) * spd
+		node.positions.append(Vector3(rng.randf_range(-0.18, 0.18), rng.randf_range(0.0, 0.25), rng.randf_range(-0.18, 0.18)))
+		node.vels.append(v)
+		node.scales.append(rng.randf_range(0.65, 1.55))
+		node.lives.append(node.dur * rng.randf_range(0.55, 1.0))
+
+	parent.add_child(node)
+	return node

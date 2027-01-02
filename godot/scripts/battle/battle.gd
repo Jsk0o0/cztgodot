@@ -2,6 +2,7 @@ class_name Battle
 extends Node
 const HELD_MORPH := preload("res://scripts/held_morph.gd")
 const BattleE33React := preload("res://scripts/battle/battle_e33_react.gd")
+const E33CustomSkills := preload("res://scripts/battle/e33_custom_skills.gd")
 ## 战斗 (SWDMD_GB.EXE 逆向, 见 scratchpad/re/battle_flow_re.md / battle_formula_re.md 的整理)
 ##   初始化 0x43fb05: 战场 N = BattleField.dat 第 N-1 条 (场景、敌人、站位), 战斗剧情 FIGTALK 第 N-1 槽
 ##   逻辑 27 帧/秒 (0x4675fb(27)); 每帧: FIGTALK → 行动条 → 执行中的招式 → 结算
@@ -90,6 +91,8 @@ static var countdown_text: Array = ["还有%d场战斗!!", "没有战斗了!!"]
 static func obj(id: int) -> Dictionary:
 	load_db()
 	var r: Dictionary = db.objs.get(str(id), {})
+	if r.is_empty() and E33CustomSkills.has_skill(id):
+		return E33CustomSkills.get_rec(id)
 	# 存档里有 mod 物品, 但那个 mod 没启用 / 已卸载: 当剧情类「失效物品」(不能用、卖价 0), 重新启用 mod 就恢复
 	if r.is_empty() and id >= Mods.ITEM_BASE and id < Mods.ITEM_BASE + 10000 * 256:
 		if State.is_swd4():   # 黑龙剧情物品是 sub 205 (物品页签表 0x52ac8c); x7d5[3] = 1 → 菜单不能用 (0x4bd8b8)、205 不能丢 (0x4bed30), 形同原版 4101
@@ -3182,6 +3185,9 @@ func _try_escape(u: BattleUnit) -> void:
 
 func _skills_of(u: BattleUnit, subs: Array) -> Array:
 	var out: Array = []
+	if Game.battle_e33():
+		for cid in E33CustomSkills.ids_for(u.member, subs):
+			out.append(int(cid))
 	for s2 in State.skills_with_xian(u.member):
 		var r := obj(int(s2))
 		if r.is_empty() or int(r.get("atk_id", 0)) == 0:
@@ -3194,6 +3200,15 @@ func _skills_of(u: BattleUnit, subs: Array) -> Array:
 
 func _skill_entries(u: BattleUnit, subs: Array) -> Array:
 	var out: Array = []
+	if Game.battle_e33():
+		for cid in E33CustomSkills.ids_for(u.member, subs):
+			var cr := E33CustomSkills.get_rec(int(cid))
+			var cc: Dictionary = cr.get("cost", {})
+			var c_use_sp := int(cc.get("sp", 0)) != 0
+			var c_cost := Formula.cost_of(int(cc.get("sp", 0)), u.sp_max) if c_use_sp else Formula.cost_of(int(cc.get("mp", 0)), u.mp_max)
+			out.append({"id": int(cid), "name": str(cr.name), "right": "%3d" % c_cost, "ricon": 3 if c_use_sp else 2,
+				"ok": _can_pay(u, cr) and _usable_extra(cr, int(cid)),
+				"desc": str(cr.get("desc", "")), "note": str(cr.get("note", ""))})
 	for s2 in State.skills_with_xian(u.member):
 		var r := obj(int(s2))
 		if r.is_empty() or int(r.get("atk_id", 0)) == 0 or int(r.get("sub", 0)) not in subs:
@@ -3291,6 +3306,9 @@ func _do_action(u: BattleUnit, r: Dictionary, ts: Array) -> void:
 	if u.party and int(r.get("kind", 0)) == 3 and int(r.get("sub", 0)) in PANEL_HIDE_SUBS:
 		hud_panel = false
 	_message(str(r.get("name", "")))
+	if Game.battle_e33() and E33CustomSkills.has_skill(int(r.get("id", 0))):
+		await E33CustomSkills.execute(self, u, r, ts)
+		return
 	await _run_atk(u, ts, r, int(r.get("atk_id", 0)), false)
 
 
